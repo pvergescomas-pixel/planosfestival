@@ -9,6 +9,7 @@ import { loadRecents, pushRecent } from '../recents';
 import { clearDraft, readDraft, writeDraft } from '../storage/draft';
 import { minPoints, type Pt } from '../editor/geometry';
 import { AddSheet, CalibBar, ContextBar, DrawBar, GpsChip, PickBar, SummaryPanel, type GpsState } from '../editor/ui';
+import { ExportDialog } from '../editor/ExportDialog';
 
 type Mode = 'idle' | 'pick' | 'sheet' | 'draw' | 'calib';
 const isCatalogId = (id: string) => Object.hasOwn(CATALOG_BY_ID, id);
@@ -26,6 +27,9 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
   const [snap, setSnap] = useState(true);
   const [info, setInfo] = useState(false);
   const [summary, setSummary] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const exportingRef = useRef(false);
+  exportingRef.current = exporting;
   const [scale, setScale] = useState(1);
 
   // elements
@@ -190,7 +194,7 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || exportingRef.current) return;
       const k = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && k === 'z') {
         e.preventDefault();
@@ -464,6 +468,15 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
         <button class="btn tool" onClick={() => viewRef.current?.fit()} data-testid="tool-fit" aria-label={t('fit')} title={t('fit')}>
           ⤢ <span class="lbl">{t('fit')}</span>
         </button>
+        <button
+          class="btn tool"
+          onClick={() => (viewRef.current?.select(null), setSummary(false), setInfo(false), setExporting(true))}
+          disabled={!base || mode !== 'idle'}
+          data-testid="tool-export"
+          title={t('export')}
+        >
+          ⤓ <span class="lbl">{t('export')}</span>
+        </button>
         <button class={`btn tool${summary ? ' on' : ''}`} onClick={() => (setSummary(!summary), setInfo(false))} data-testid="tool-summary">
           ☰ <span class="lbl">{t('summary')}</span>
         </button>
@@ -545,6 +558,9 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
         )}
 
         {summary && <SummaryPanel elems={elems} onClose={() => setSummary(false)} />}
+        {exporting && project && (
+          <ExportDialog project={project} elements={viewRef.current?.getElements() ?? elems} onClose={() => setExporting(false)} />
+        )}
 
         {info && base && (
           <div class="info" role="dialog">

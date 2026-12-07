@@ -249,3 +249,38 @@ button { cursor: pointer; }
 .cats.recent .lab { flex: none; color: var(--muted); font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding-right: 2px; }
 .cats.recent button { display: inline-flex; align-items: center; gap: 8px; padding-left: 6px; }
 .cats.recent .e { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 15px; color: #fff; }
+
+/* ---------- fase 4: exportació ---------- */
+.exportbox { background: var(--panel); border-radius: var(--r); width: min(1040px, 100%); max-height: calc(100vh - 40px); display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 12px 40px #0008; }
+.exhead { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.exhead h3 { margin: 0; }
+.exbody { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 16px; padding: 16px; overflow: auto; }
+@media (max-width: 800px) { .exbody { grid-template-columns: 1fr; } }
+.expreview { background: #e9e4da; border-radius: 10px; display: grid; place-items: center; padding: 10px; min-height: 200px; }
+.expreview img { max-width: 100%; max-height: calc(100vh - 190px); box-shadow: 0 2px 12px #0004; background: #fff; }
+.exopts { display: flex; flex-direction: column; gap: 12px; }
+.exopts .k { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+.seg.light { border-color: var(--line); }
+.seg.light button { color: var(--ink); flex: 1; }
+.seg.light button.on { background: var(--ink); color: #fff; }
+.exopts .chk { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 600; }
+.exopts .chk input { width: 22px; height: 22px; }
+.exopts p { margin: 0; }
+.exscale { font-weight: 700; }
+.exhint { font-size: 13px; line-height: 1.4; }
+.exerr { color: var(--danger); font-weight: 600; font-size: 14px; }
+.btn.big { min-height: 54px; font-size: 17px; width: 100%; }
+.exopts .btn:not(.primary) { background: var(--ink); }
+
+/* tauleta en vertical (~800 px): botons més compactes; per sota, la barra es pot desplaçar */
+@media (max-width: 900px) {
+  .bar { gap: 6px; }
+  .bar .btn.tool { padding: 0 9px; }
+  .bar .btn.keep .lbl { display: none; }
+  .bar .title { width: min(190px, 24vw); }
+}
+@media (max-width: 700px) {
+  .bar { overflow-x: auto; scrollbar-width: none; }
+  .bar::-webkit-scrollbar { display: none; }
+  .bar > * { flex: none; }
+}

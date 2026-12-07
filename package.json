@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",
     "test": "vitest run",
-    "e2e": "npm run build && node e2e/phase1.mjs && node e2e/phase2.mjs && node e2e/phase3.mjs && node e2e/security.mjs && node e2e/offline.mjs"
+    "e2e": "npm run build && node e2e/phase1.mjs && node e2e/phase2.mjs && node e2e/phase3.mjs && node e2e/phase4.mjs && node e2e/security.mjs && node e2e/offline.mjs"
   },
   "dependencies": {
     "idb": "^8.0.4",

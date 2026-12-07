@@ -5,6 +5,7 @@ import type { PlanElement } from '../storage/db';
 import type { DrawState } from './planView';
 import { polygonArea, polylineLength } from './geometry';
 import { qualityOf } from '../geo/locate';
+import { buildLegend } from '../export/legend';
 
 // ------------------------------------------------------------------ afegir: "Què hi poses?"
 
@@ -424,39 +425,7 @@ export function ContextBar({
 
 export function SummaryPanel({ elems, onClose }: { elems: PlanElement[]; onClose: () => void }) {
   const { t, lang } = useT();
-  interface Row {
-    key: string;
-    name: string;
-    symbol: string;
-    color: string;
-    order: number;
-    count: number;
-    length: number;
-    area: number;
-  }
-  const rows = new Map<string, Row>();
-  for (const e of elems) {
-    const item = CATALOG_BY_ID[e.item];
-    const key = item ? item.id : `custom:${e.label}`;
-    let r = rows.get(key);
-    if (!r) {
-      r = {
-        key,
-        name: item ? item.name[lang] : e.label || '—',
-        symbol: item?.symbol ?? '',
-        color: e.color ?? item?.color ?? '#868e96',
-        order: item ? CATALOG.indexOf(item) : 999,
-        count: 0,
-        length: 0,
-        area: 0,
-      };
-      rows.set(key, r);
-    }
-    r.count++;
-    if (e.kind === 'line') r.length += polylineLength(e.points ?? []);
-    if (e.kind === 'area') r.area += polygonArea(e.points ?? []);
-  }
-  const list = [...rows.values()].sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+  const list = buildLegend(elems, lang);
   const total = elems.length;
 
   return (
