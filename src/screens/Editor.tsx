@@ -8,7 +8,7 @@ import { createKeepAwake, type KeepAwake } from '../geo/wakelock';
 import { loadRecents, pushRecent } from '../recents';
 import { clearDraft, readDraft, writeDraft } from '../storage/draft';
 import { minPoints, type Pt } from '../editor/geometry';
-import { AddSheet, CalibBar, ContextBar, DrawBar, GpsChip, PickBar, SummaryPanel, type GpsState } from '../editor/ui';
+import { AddSheet, CalibBar, ContextBar, DrawBar, GpsChip, MultiBar, PickBar, SummaryPanel, type GpsState } from '../editor/ui';
 import { ExportDialog } from '../editor/ExportDialog';
 
 type Mode = 'idle' | 'pick' | 'sheet' | 'draw' | 'calib';
@@ -35,6 +35,8 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
   // elements
   const [elems, setElems] = useState<PlanElement[]>([]);
   const [sel, setSel] = useState<{ el: PlanElement; activeV: number | null } | null>(null);
+  /** selecció múltiple (≥ 2 elements) o un grup seleccionat */
+  const [multi, setMulti] = useState<PlanElement[]>([]);
   const [mode, setMode] = useState<Mode>('idle');
   const modeRef = useRef<Mode>('idle');
   const [draw, setDraw] = useState<DrawState | null>(null);
@@ -147,6 +149,7 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
         onScale: setScale,
         onSelect: (el, activeV) => setSel(el ? { el, activeV } : null),
         onCommit,
+        onMulti: setMulti,
         onUserMove: () => {
           if (followRef.current) {
             followRef.current = false;
@@ -196,7 +199,10 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || exportingRef.current) return;
       const k = e.key.toLowerCase();
-      if ((e.ctrlKey || e.metaKey) && k === 'z') {
+      if ((e.ctrlKey || e.metaKey) && k === 'a' && modeRef.current === 'idle') {
+        e.preventDefault();
+        viewRef.current?.selectAll();
+      } else if ((e.ctrlKey || e.metaKey) && k === 'z') {
         e.preventDefault();
         e.shiftKey ? redo() : undo();
       } else if ((e.ctrlKey || e.metaKey) && k === 'y') {
@@ -430,7 +436,11 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
   const base = project?.base;
   const outside = base && fix ? outsideBy(fix.p, base.w * base.pxSize, base.h * base.pxSize) : 0;
   const hint =
-    tool === 'measure' ? t('measureHint') : sel && mode === 'idle' && (sel.el.kind === 'line' || sel.el.kind === 'area') ? t('vertexHint') : '';
+    tool === 'measure'
+      ? t('measureHint')
+      : tool === 'select' && multi.length < 2
+        ? t('selectHint')
+        : sel && mode === 'idle' && (sel.el.kind === 'line' || sel.el.kind === 'area') ? t('vertexHint') : '';
 
   return (
     <div class="screen editor">
@@ -455,6 +465,13 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
         </button>
         <button class={`btn tool keep${track !== 'off' ? ' on' : ''}`} onClick={track === 'off' ? startTrack : stopTrack} data-testid="tool-locate">
           📍 <span class="lbl">{t('locate')}</span>
+        </button>
+        <button class={`btn tool${tool === 'select' ? ' on' : ''}`} onClick={() => changeTool(tool === 'select' ? 'pan' : 'select')} data-testid="tool-select" title={t('select')}>
+          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" class="ico">
+            <rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3.2 2.6" />
+            <path d="M12 9v6M9 12h6" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          </svg>{' '}
+          <span class="lbl">{t('select')}</span>
         </button>
         <button class={`btn tool${tool === 'measure' ? ' on' : ''}`} onClick={() => changeTool(tool === 'measure' ? 'pan' : 'measure')} data-testid="tool-measure">
           📏 <span class="lbl">{t('measure')}</span>
@@ -531,12 +548,12 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
 
         {/* afegir */}
         {base && mode === 'idle' && tool === 'pan' && !summary && !info && (
-          <button class={`fab${sel ? ' up' : ''}`} onClick={startAdd} data-testid="fab-add">
+          <button class={`fab${sel || multi.length > 1 ? ' up' : ''}`} onClick={startAdd} data-testid="fab-add">
             ＋ {t('add')}
           </button>
         )}
         {base && mode === 'idle' && tool === 'pan' && !summary && !info && track === 'on' && fix && outside === 0 && (
-          <button class={`fab here${sel ? ' up' : ''}`} onClick={addHere} data-testid="fab-here">
+          <button class={`fab here${sel || multi.length > 1 ? ' up' : ''}`} onClick={addHere} data-testid="fab-here">
             📍 {t('addHere')}
           </button>
         )}
@@ -554,6 +571,21 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
             onClose={() => viewRef.current?.select(null)}
             onDeleteVertex={() => viewRef.current?.deleteVertex()}
             onExtend={extend}
+            groupN={sel.el.group ? elems.filter((e) => e.group === sel.el.group).length : 0}
+            onSelectGroup={() => viewRef.current?.selectGroupOf(sel.el.id)}
+          />
+        )}
+        {mode === 'idle' && !sel && multi.length > 1 && (
+          <MultiBar
+            els={multi}
+            onAll={() => viewRef.current?.selectAll()}
+            onSame={() => viewRef.current?.selectSameType()}
+            onArrange={(op) => viewRef.current?.arrangeSelected(op)}
+            onGroup={() => viewRef.current?.groupSelected()}
+            onUngroup={() => viewRef.current?.ungroupSelected()}
+            onDuplicate={() => viewRef.current?.duplicateSelected()}
+            onDelete={() => viewRef.current?.deleteSelected()}
+            onClose={() => viewRef.current?.select(null)}
           />
         )}
 

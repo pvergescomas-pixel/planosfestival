@@ -273,7 +273,7 @@ button { cursor: pointer; }
 .exopts .btn:not(.primary) { background: var(--ink); }
 
 /* tauleta en vertical (~800 px): botons més compactes; per sota, la barra es pot desplaçar */
-@media (max-width: 900px) {
+@media (max-width: 1000px) {
   .bar { gap: 6px; }
   .bar .btn.tool { padding: 0 9px; }
   .bar .btn.keep .lbl { display: none; }
@@ -284,3 +284,15 @@ button { cursor: pointer; }
   .bar::-webkit-scrollbar { display: none; }
   .bar > * { flex: none; }
 }
+
+/* ---------- selecció múltiple i grups ---------- */
+.multibar .mhead { margin: 0 0 8px; }
+.multibar .sub1 { color: var(--muted); font-size: 13px; font-weight: 400; }
+.multibar .mhint { display: inline; }
+@media (max-width: 900px) { .multibar .mhint { display: none; } }
+.floatbar .btn.on { background: var(--ink); color: #fff; }
+.floatbar .btn:disabled { opacity: .4; }
+.multibar .arrange { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); align-items: center; }
+.multibar .btn.ico { min-width: 48px; padding: 0; display: grid; place-items: center; }
+.multibar .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 4px; }
+.bar .btn .ico { vertical-align: -4px; }

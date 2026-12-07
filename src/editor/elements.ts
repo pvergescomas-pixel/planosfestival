@@ -13,6 +13,7 @@ import {
   snapTo,
   type Pt,
 } from './geometry';
+import { alignDeltas, distributeDeltas, groupMates, intersectsBox, type AlignOp, type Box } from './arrange';
 
 const ACCENT = '#e8590c'; // eines de mesura / dibuix
 const SEL = '#1c7ed6'; // selecció
@@ -49,6 +50,8 @@ export interface ElementsHooks {
   /** després de cada edició completa: aquí s'hi enganxa l'historial i el desat */
   onCommit(els: PlanElement[]): void;
   onDraw(s: DrawState | null): void;
+  /** canvia la selecció múltiple (llista buida = ja no n'hi ha); també després d'editar-la */
+  onMulti?(els: PlanElement[]): void;
 }
 
 export interface ElementsCtx {
@@ -115,6 +118,12 @@ export function createElements(ctx: ElementsCtx, hooks: ElementsHooks) {
   let order: string[] = [];
   let selId: string | null = null;
   let activeV: number | null = null;
+  /** ids de la selecció múltiple (≥ 2); si hi ha un element sol seleccionat, és `selId` i això és buit */
+  let multi: string[] = [];
+  /** arrossegament d'una selecció múltiple: l'element que es toca guia i la resta el segueix */
+  let groupDrag: { lead: Rec; starts: Map<string, Pt> } | null = null;
+  /** eina «selecciona»: es tria, no s'edita; les nanses d'un sol element només estorbarien en tocar-ne els veïns */
+  let selectMode = false;
 
   const redraw = () => {
     elLayer.batchDraw();
@@ -183,7 +192,7 @@ export function createElements(ctx: ElementsCtx, hooks: ElementsHooks) {
     } else if (d.kind === 'circle') {
       (b as Konva.Ellipse).setAttrs({ x: d.x, y: d.y, radiusX: d.w / 2, radiusY: d.h / 2, rotation: d.rot, scaleX: 1, scaleY: 1 });
     } else {
-      (b as Konva.Line).setAttrs({ x: 0, y: 0, points: d.points ?? [] });
+      (b as Konva.Line).setAttrs({ x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, points: d.points ?? [] });
     }
   }
 
@@ -208,9 +217,21 @@ export function createElements(ctx: ElementsCtx, hooks: ElementsHooks) {
       d.y = r3(b.y());
       d.rot = normDeg(b.rotation());
     } else {
-      const ox = b.x();
-      const oy = b.y();
-      d.points = (rec.data.points ?? []).map((v, i) => r3(v + (i % 2 === 0 ? ox : oy)));
+      const pts = rec.data.points ?? [];
+      if (b.rotation() === 0 && b.scaleX() === 1 && b.scaleY() === 1) {
+        const ox = b.x();
+        const oy = b.y();
+        d.points = pts.map((v, i) => r3(v + (i % 2 === 0 ? ox : oy)));
+      } else {
+        // girada amb una selecció múltiple: es passa pel mateix gir que el node
+        const tf = b.getTransform();
+        const out: number[] = [];
+        for (let i = 0; i + 1 < pts.length; i += 2) {
+          const q = tf.point({ x: pts[i], y: pts[i + 1] });
+          out.push(r3(q.x), r3(q.y));
+        }
+        d.points = out;
+      }
     }
     return d;
   }
@@ -239,9 +260,34 @@ export function createElements(ctx: ElementsCtx, hooks: ElementsHooks) {
     const rec: Rec = { data, body, ui, sym, lbl };
 
     const isLine = data.kind === 'line' || data.kind === 'area';
+    // Les posicions de sortida es prenen en tocar, no en començar l'arrossegament: quan Konva avisa de
+    // «dragstart» ja ha mogut aquest element els píxels d'umbral i els altres quedarien endarrerits.
+    let pressStarts: Map<string, Pt> | null = null;
+    body.on('pointerdown', () => {
+      pressStarts = multi.includes(data.id) ? new Map(multi.map((id) => [id, { x: recs.get(id)!.body.x(), y: recs.get(id)!.body.y() }])) : null;
+    });
+    body.on('dragstart', () => {
+      if (!pressStarts || !multi.includes(data.id)) return;
+      groupDrag = { lead: rec, starts: pressStarts };
+    });
     body.on('dragmove', () => {
       const step = snapStep(scale());
       if (ctx.snapOn()) body.position({ x: snapTo(body.x(), step), y: snapTo(body.y(), step) });
+      if (groupDrag && groupDrag.lead === rec) {
+        const s0 = groupDrag.starts.get(data.id)!;
+        const dx = body.x() - s0.x;
+        const dy = body.y() - s0.y;
+        for (const [id, st] of groupDrag.starts) {
+          const o = id === data.id ? undefined : recs.get(id);
+          if (!o) continue;
+          o.body.position({ x: st.x + dx, y: st.y + dy });
+          layout(o);
+        }
+        layout(rec);
+        tr.forceUpdate();
+        redraw();
+        return;
+      }
       if (isLine) {
         refreshHandlePositions(rec);
         updateSegLabels(rec);
@@ -250,6 +296,20 @@ export function createElements(ctx: ElementsCtx, hooks: ElementsHooks) {
       emitSoon();
     });
     body.on('dragend', () => {
+      if (groupDrag && groupDrag.lead === rec) {
+        groupDrag = null;
+        for (const id of multi) {
+          const o = recs.get(id);
+          if (o) {
+            bake(o);
+            layout(o);
+          }
+        }
+        tr.forceUpdate();
+        commit();
+        emitMulti();
+        return;
+      }
       bake(rec);
       if (isLine && selId === rec.data.id) buildHandles(rec);
       layout(rec);
@@ -261,6 +321,7 @@ export function createElements(ctx: ElementsCtx, hooks: ElementsHooks) {
       emitSoon();
     });
     body.on('transformend', () => {
+      if (multi.length) return finishMultiTransform(); // un sol desat per a tota la selecció
       bake(rec);
       fitTransformer();
       layout(rec);
@@ -290,7 +351,7 @@ export function createElements(ctx: ElementsCtx, hooks: ElementsHooks) {
       rec.ui.visible(false);
       return;
     }
-    const sel = d.id === selId;
+    const sel = d.id === selId || multi.includes(d.id);
     const style = styleOf(d);
     let cx: number;
     let cy: number;
@@ -513,6 +574,7 @@ export function createElements(ctx: ElementsCtx, hooks: ElementsHooks) {
    * petit, l'envoltem amb un marge i només deixem les cantonades; en acostar el zoom torna al normal.
    */
   function fitTransformer() {
+    if (multi.length) return;
     const rec = selId ? recs.get(selId) : undefined;
     if (!rec || (rec.data.kind !== 'rect' && rec.data.kind !== 'circle')) return;
     const sc = scale();
@@ -524,6 +586,7 @@ export function createElements(ctx: ElementsCtx, hooks: ElementsHooks) {
   }
 
   function select(id: string | null) {
+    if (multi.length) clearMulti();
     if (id && !recs.has(id)) id = null;
     if (id === selId) return;
     const prev = selId ? recs.get(selId) : undefined;
@@ -536,7 +599,9 @@ export function createElements(ctx: ElementsCtx, hooks: ElementsHooks) {
     if (rec) {
       rec.body.draggable(true);
       if (rec.data.kind === 'rect' || rec.data.kind === 'circle') {
+        tr.padding(0);
         tr.keepRatio(rec.data.kind === 'circle');
+        applyTransformerMode();
         tr.nodes([rec.body]);
         fitTransformer();
       } else {
@@ -547,6 +612,186 @@ export function createElements(ctx: ElementsCtx, hooks: ElementsHooks) {
     if (prev) layout(prev);
     emitSelect();
     redraw();
+  }
+
+  // ---------------------------------------------------------------- selecció múltiple i grups
+  /** Un element sol: mida i gir (però amb l'eina «selecciona», cap nansa); diversos: només gir (la mida es deformaria). */
+  function applyTransformerMode() {
+    const several = multi.length > 0;
+    tr.resizeEnabled(!several && !selectMode);
+    tr.rotateEnabled(several || !selectMode);
+    tr.forceUpdate();
+  }
+  function setSelectMode(on: boolean) {
+    selectMode = on;
+    applyTransformerMode();
+    hLayer.batchDraw();
+  }
+  const selectedIds = () => (selId ? [selId] : [...multi]);
+  const typeKey = (d: PlanElement) => (d.item === 'custom' ? `custom:${d.label}` : d.item);
+  const matesOf = (id: string) =>
+    groupMates(
+      order.map((i) => recs.get(i)!.data),
+      id,
+    );
+
+  function emitMulti() {
+    hooks.onMulti?.(multi.map((id) => readData(recs.get(id)!)));
+  }
+
+  function clearMulti() {
+    if (!multi.length) return;
+    const old = multi;
+    multi = [];
+    groupDrag = null;
+    tr.nodes([]);
+    for (const id of old) {
+      const r = recs.get(id);
+      if (r) {
+        r.body.draggable(false);
+        layout(r);
+      }
+    }
+    hooks.onMulti?.([]);
+    redraw();
+  }
+
+  /** Selecciona diversos elements alhora; amb 0 o 1 és la selecció normal. */
+  function selectMany(ids: string[]) {
+    const list = [...new Set(ids)].filter((id) => recs.has(id));
+    if (list.length < 2) return select(list[0] ?? null);
+    select(null); // desfà la selecció simple o l'altra múltiple
+    multi = list;
+    for (const id of list) recs.get(id)!.body.draggable(true);
+    // en grup només es mou i es gira: canviar la mida de tot alhora deformaria mides reals (carpes, escenaris…)
+    tr.keepRatio(true);
+    tr.padding(8);
+    applyTransformerMode();
+    tr.nodes(list.map((id) => recs.get(id)!.body));
+    for (const id of list) layout(recs.get(id)!);
+    emitMulti();
+    redraw();
+  }
+
+  /**
+   * Toc normal sobre el plànol. Un element amb grup selecciona tot el grup; tocar un membre d'una selecció
+   * l'aïlla per editar-lo sol, i tocar-lo un altre cop torna al grup.
+   */
+  function tapSelect(id: string | null) {
+    if (!id) return select(null);
+    const mates = matesOf(id);
+    if (multi.includes(id)) return select(id);
+    selectMany(mates);
+  }
+
+  /** Mode «selecciona»: tocar afegeix o treu l'element (i tot el seu grup). */
+  function toggleWithGroup(id: string) {
+    const mates = matesOf(id);
+    const cur = selectedIds();
+    const allIn = mates.every((m) => cur.includes(m));
+    selectMany(allIn ? cur.filter((m) => !mates.includes(m)) : [...cur, ...mates]);
+  }
+
+  function selectAll() {
+    selectMany(order.slice());
+  }
+
+  /** Tots els elements dels mateixos tipus que els seleccionats. */
+  function selectSameType() {
+    const keys = new Set(selectedIds().map((id) => typeKey(recs.get(id)!.data)));
+    if (keys.size) selectMany(order.filter((id) => keys.has(typeKey(recs.get(id)!.data))));
+  }
+
+  /** Recuadre de selecció (en metres): afegeix el que toca, amb els seus grups. */
+  function selectInRect(box: Box, additive = true) {
+    const ids = new Set(additive ? selectedIds() : []);
+    for (const id of order) {
+      if (!intersectsBox(recs.get(id)!.data, box)) continue;
+      for (const m of matesOf(id)) ids.add(m);
+    }
+    selectMany([...ids]);
+  }
+
+  /** Després de girar la selecció múltiple: una sola vegada per a tots els nodes. */
+  let multiPending = false;
+  function finishMultiTransform() {
+    if (multiPending) return;
+    multiPending = true;
+    queueMicrotask(() => {
+      multiPending = false;
+      for (const id of multi) {
+        const r = recs.get(id);
+        if (r) {
+          bake(r);
+          layout(r);
+        }
+      }
+      tr.forceUpdate();
+      commit();
+      emitMulti();
+    });
+  }
+
+  function groupSelected(): boolean {
+    if (multi.length < 2) return false;
+    const gid = ctx.newId();
+    for (const id of multi) {
+      const r = recs.get(id)!;
+      r.data = { ...readData(r), group: gid };
+      bake(r);
+    }
+    commit();
+    emitMulti();
+    return true;
+  }
+
+  function ungroupSelected(): boolean {
+    let changed = false;
+    for (const id of selectedIds()) {
+      const r = recs.get(id)!;
+      if (!r.data.group) continue;
+      const d = readData(r);
+      delete d.group;
+      r.data = d;
+      bake(r);
+      changed = true;
+    }
+    if (!changed) return false;
+    commit();
+    if (multi.length) emitMulti();
+    else emitSelect();
+    return true;
+  }
+
+  function moveRec(rec: Rec, dx: number, dy: number) {
+    const d = readData(rec);
+    if (d.kind === 'rect' || d.kind === 'circle') {
+      d.x = r3(d.x + dx);
+      d.y = r3(d.y + dy);
+    } else {
+      d.points = (d.points ?? []).map((v, i) => r3(v + (i % 2 === 0 ? dx : dy)));
+    }
+    rec.data = d;
+    applyData(rec);
+    layout(rec);
+  }
+
+  /** Alinea o reparteix la selecció. Un grup es mou sencer. @returns false si no ha canviat res */
+  function arrangeSelected(op: AlignOp | 'hdist' | 'vdist'): boolean {
+    if (multi.length < 2) return false;
+    const datas = multi.map((id) => readData(recs.get(id)!));
+    const deltas = op === 'hdist' ? distributeDeltas(datas, 'h') : op === 'vdist' ? distributeDeltas(datas, 'v') : alignDeltas(datas, op);
+    let moved = false;
+    for (const [id, d] of deltas) {
+      if (Math.abs(d.dx) < 1e-6 && Math.abs(d.dy) < 1e-6) continue;
+      moveRec(recs.get(id)!, d.dx, d.dy);
+      moved = true;
+    }
+    if (!moved) return false;
+    tr.forceUpdate();
+    commit();
+    emitMulti();
+    return true;
   }
 
   const group = (r: Rec) => (r.data.kind === 'line' ? 0 : r.data.kind === 'area' ? 2 : 1);
@@ -652,6 +897,8 @@ export function createElements(ctx: ElementsCtx, hooks: ElementsHooks) {
     order = [];
     selId = null;
     activeV = null;
+    multi = [];
+    groupDrag = null;
     for (const el of list) {
       const rec = createRec(el);
       recs.set(el.id, rec);
@@ -660,16 +907,18 @@ export function createElements(ctx: ElementsCtx, hooks: ElementsHooks) {
     layoutAll();
     redraw();
     emitSelect();
+    hooks.onMulti?.([]);
   }
 
-  function addElements(els: PlanElement[]) {
+  function addElements(els: PlanElement[], selectAll = false) {
     for (const el of els) {
       const rec = createRec(el);
       recs.set(el.id, rec);
       order.push(el.id);
     }
     layoutAll();
-    if (els.length) select(els[els.length - 1].id);
+    if (selectAll && els.length > 1) selectMany(els.map((e) => e.id));
+    else if (els.length) select(els[els.length - 1].id);
     commit();
   }
 
@@ -702,6 +951,20 @@ export function createElements(ctx: ElementsCtx, hooks: ElementsHooks) {
   }
 
   function deleteSelected() {
+    if (multi.length) {
+      const ids = [...multi];
+      select(null);
+      for (const id of ids) {
+        const r = recs.get(id);
+        if (r) {
+          destroyRec(r);
+          recs.delete(id);
+        }
+      }
+      order = order.filter((x) => recs.has(x));
+      commit();
+      return;
+    }
     const id = selId;
     if (!id) return;
     const rec = recs.get(id)!;
@@ -713,6 +976,25 @@ export function createElements(ctx: ElementsCtx, hooks: ElementsHooks) {
   }
 
   function duplicateSelected() {
+    if (multi.length) {
+      const off = 1;
+      const gmap = new Map<string, string>(); // una còpia d'un grup és un grup nou, no el mateix
+      const copies = multi.map((id) => {
+        const d = readData(recs.get(id)!);
+        const c: PlanElement = { ...d, id: ctx.newId(), points: d.points ? d.points.map((v) => r3(v + off)) : undefined };
+        if (d.kind === 'rect' || d.kind === 'circle') {
+          c.x = r3(d.x + off);
+          c.y = r3(d.y + off);
+        }
+        if (d.group) {
+          if (!gmap.has(d.group)) gmap.set(d.group, ctx.newId());
+          c.group = gmap.get(d.group);
+        }
+        return c;
+      });
+      addElements(copies, true);
+      return;
+    }
     const rec = selId ? recs.get(selId) : undefined;
     if (!rec) return;
     const d = readData(rec);
@@ -878,6 +1160,17 @@ export function createElements(ctx: ElementsCtx, hooks: ElementsHooks) {
     getElements,
     select,
     selectedId: () => selId,
+    selectedIds,
+    setSelectMode,
+    selectMany,
+    tapSelect,
+    toggleWithGroup,
+    selectAll,
+    selectSameType,
+    selectInRect,
+    groupSelected,
+    ungroupSelected,
+    arrangeSelected,
     hit,
     isHandle,
     anchorPos,

@@ -6,6 +6,7 @@ import type { DrawState } from './planView';
 import { polygonArea, polylineLength } from './geometry';
 import { qualityOf } from '../geo/locate';
 import { buildLegend } from '../export/legend';
+import type { AlignOp } from './arrange';
 
 // ------------------------------------------------------------------ afegir: "Què hi poses?"
 
@@ -337,8 +338,12 @@ export function ContextBar({
   onClose,
   onDeleteVertex,
   onExtend,
+  groupN = 0,
+  onSelectGroup,
 }: {
   el: PlanElement;
+  groupN?: number;
+  onSelectGroup?: () => void;
   activeVertex: number | null;
   onPatch: (p: Partial<Pick<PlanElement, 'w' | 'h' | 'rot' | 'label'>>) => void;
   onDuplicate: () => void;
@@ -407,6 +412,11 @@ export function ContextBar({
             </button>
           </>
         )}
+        {groupN > 1 && (
+          <button class="btn" onClick={onSelectGroup} title={t('selectGroup', { n: groupN })} aria-label={t('selectGroup', { n: groupN })} data-testid="btn-selgroup">
+            🔗 {groupN}
+          </button>
+        )}
         <button class="btn" onClick={onDuplicate} data-testid="btn-dup">
           ⧉ {t('duplicate')}
         </button>
@@ -417,6 +427,133 @@ export function ContextBar({
           ✕
         </button>
       </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ selecció múltiple
+
+const ALIGN_OPS: { op: AlignOp; label: 'alignLeft' | 'alignHCenter' | 'alignRight' | 'alignTop' | 'alignVMiddle' | 'alignBottom' }[] = [
+  { op: 'left', label: 'alignLeft' },
+  { op: 'hcenter', label: 'alignHCenter' },
+  { op: 'right', label: 'alignRight' },
+  { op: 'top', label: 'alignTop' },
+  { op: 'vmiddle', label: 'alignVMiddle' },
+  { op: 'bottom', label: 'alignBottom' },
+];
+
+/** Icones d'alinear / repartir dibuixades a mà: els símbols Unicode d'aquests no els tenen tots els Android. */
+function ArrangeIcon({ kind }: { kind: AlignOp | 'hdist' | 'vdist' }) {
+  const bars: Record<string, [number, number, number, number][]> = {
+    left: [[5, 5, 14, 5], [5, 14, 8, 5]],
+    hcenter: [[4, 5, 16, 5], [7, 14, 10, 5]],
+    right: [[5, 5, 14, 5], [11, 14, 8, 5]],
+    top: [[5, 5, 5, 14], [14, 5, 5, 8]],
+    vmiddle: [[5, 4, 5, 16], [14, 7, 5, 10]],
+    bottom: [[5, 5, 5, 14], [14, 11, 5, 8]],
+    hdist: [[4, 6, 3, 12], [10.5, 6, 3, 12], [17, 6, 3, 12]],
+    vdist: [[6, 4, 12, 3], [6, 10.5, 12, 3], [6, 17, 12, 3]],
+  };
+  const guide: Record<string, [number, number, number, number]> = {
+    left: [3, 2, 3, 22],
+    hcenter: [12, 2, 12, 22],
+    right: [21, 2, 21, 22],
+    top: [2, 3, 22, 3],
+    vmiddle: [2, 12, 22, 12],
+    bottom: [2, 21, 22, 21],
+  };
+  const g = guide[kind];
+  return (
+    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+      {g && <line x1={g[0]} y1={g[1]} x2={g[2]} y2={g[3]} stroke="currentColor" stroke-width="2" stroke-linecap="round" />}
+      {bars[kind].map((b, i) => (
+        <rect key={i} x={b[0]} y={b[1]} width={b[2]} height={b[3]} rx="1" fill="currentColor" />
+      ))}
+    </svg>
+  );
+}
+
+export function MultiBar({
+  els,
+  onAll,
+  onSame,
+  onArrange,
+  onGroup,
+  onUngroup,
+  onDuplicate,
+  onDelete,
+  onClose,
+}: {
+  els: PlanElement[];
+  onAll: () => void;
+  onSame: () => void;
+  onArrange: (op: AlignOp | 'hdist' | 'vdist') => void;
+  onGroup: () => void;
+  onUngroup: () => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
+  onClose: () => void;
+}) {
+  const { t } = useT();
+  const [open, setOpen] = useState(false);
+  const groups = new Set(els.map((e) => e.group).filter(Boolean));
+  const anyGroup = groups.size > 0;
+  const oneWholeGroup = groups.size === 1 && els.every((e) => e.group);
+  // un grup es mou sencer: per alinear o repartir compten com a una sola peça
+  const pieces = groups.size + els.filter((e) => !e.group).length;
+  return (
+    <div class="floatbar multibar" data-testid="multibar">
+      <p class="mhead">
+        <b data-testid="multi-count">{t('nSelected', { n: els.length })}</b>
+        {anyGroup && <span class="sub1"> · 🔗 {groups.size}</span>}
+        <span class="sub1 mhint"> · {t('multiHint')}</span>
+      </p>
+      <div class="row wrap">
+        <button class="btn" onClick={onAll} data-testid="m-all">
+          {t('selAll')}
+        </button>
+        <button class="btn" onClick={onSame} data-testid="m-same">
+          {t('selSame')}
+        </button>
+        <button class={`btn${open ? ' on' : ''}`} onClick={() => setOpen(!open)} disabled={pieces < 2} aria-expanded={open} data-testid="m-arrange">
+          ⇅ {t('arrange')}
+        </button>
+        {!oneWholeGroup && (
+          <button class="btn" onClick={onGroup} data-testid="m-group">
+            🔗 {t('group')}
+          </button>
+        )}
+        {anyGroup && (
+          <button class="btn" onClick={onUngroup} data-testid="m-ungroup">
+            🔓 {t('ungroup')}
+          </button>
+        )}
+        <button class="btn" onClick={onDuplicate} data-testid="m-dup">
+          ⧉ {t('duplicate')}
+        </button>
+        <button class="btn danger" onClick={onDelete} data-testid="m-del">
+          🗑 {t('delete')}
+        </button>
+        <button class="btn ghost-dark" onClick={onClose} aria-label={t('close')} data-testid="m-close">
+          ✕
+        </button>
+      </div>
+      {open && pieces >= 2 && (
+        <div class="row arrange" role="group" aria-label={t('arrange')}>
+          {ALIGN_OPS.map(({ op, label }) => (
+            <button key={op} class="btn ico" onClick={() => onArrange(op)} title={t(label)} aria-label={t(label)} data-testid={`m-align-${op}`}>
+              <ArrangeIcon kind={op} />
+            </button>
+          ))}
+          <span class="sep" />
+          <button class="btn ico" onClick={() => onArrange('hdist')} disabled={pieces < 3} title={t('distH')} aria-label={t('distH')} data-testid="m-dist-h">
+            <ArrangeIcon kind="hdist" />
+          </button>
+          <button class="btn ico" onClick={() => onArrange('vdist')} disabled={pieces < 3} title={t('distV')} aria-label={t('distV')} data-testid="m-dist-v">
+            <ArrangeIcon kind="vdist" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

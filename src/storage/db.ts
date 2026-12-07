@@ -42,6 +42,8 @@ export interface PlanElement {
   points?: number[];
   label: string;
   color?: string;
+  /** id de grup: els elements que el comparteixen es seleccionen, mouen i esborren junts */
+  group?: string;
 }
 
 export interface Project {

@@ -4,6 +4,7 @@ import { distance } from '../geo/crs';
 import { fmt } from '../i18n';
 import { createElements, type DrawState } from './elements';
 import type { Pt } from './geometry';
+import type { AlignOp } from './arrange';
 
 export type { DrawState } from './elements';
 
@@ -20,8 +21,9 @@ export function gridStep(pxPerMeter: number): number {
  * measure = cinta mètrica
  * pick    = esperant que triïs un punt per afegir-hi alguna cosa
  * draw    = dibuixant una vall / cable / zona punt a punt
+ * select  = selecció múltiple: tocar afegeix o treu, arrossegar al buit marca un recuadre (dos dits mouen el mapa)
  */
-export type Tool = 'pan' | 'measure' | 'pick' | 'draw';
+export type Tool = 'pan' | 'measure' | 'pick' | 'draw' | 'select';
 
 export interface PlanViewHooks {
   /** píxels de pantalla per metre, cada cop que canvia el zoom */
@@ -32,6 +34,8 @@ export interface PlanViewHooks {
   /** s'ha triat un punt (mode pick), en metres del plànol */
   onPick(p: Pt): void;
   onDraw(s: DrawState | null): void;
+  /** canvia la selecció múltiple (llista buida = ja no n'hi ha) */
+  onMulti?(els: PlanElement[]): void;
   /** l'usuari ha mogut el plànol amb el dit/ratolí (desplaçar, pessic, roda): atura el «segueix-me» */
   onUserMove?(): void;
 }
@@ -55,6 +59,20 @@ export interface PlanView {
   duplicateSelected(): void;
   deleteVertex(): boolean;
   setPin(p: Pt | null): void;
+
+  // selecció múltiple i grups
+  readonly selectedIds: string[];
+  /** selecciona exactament aquests elements (amb 0 o 1 és la selecció normal) */
+  selectMany(ids: string[]): void;
+  selectAll(): void;
+  /** tots els elements dels mateixos tipus que els seleccionats */
+  selectSameType(): void;
+  /** selecciona el grup de l'element `id` (o l'element sol si no en té) */
+  selectGroupOf(id: string): void;
+  groupSelected(): boolean;
+  ungroupSelected(): boolean;
+  /** alinea o reparteix la selecció múltiple (un grup es mou sencer) */
+  arrangeSelected(op: AlignOp | 'hdist' | 'vdist'): boolean;
 
   /** punt blau «sóc aquí» amb el cercle de precisió (radi en metres reals); null = amagat */
   setPosition(p: Pt | null, accuracyM?: number): void;
@@ -140,7 +158,7 @@ export function createPlanView(
   let snapOn = true;
   const els = createElements(
     { stage, elLayer, hLayer, snapOn: () => snapOn, newId },
-    { onSelect: hooks.onSelect, onCommit: hooks.onCommit, onDraw: hooks.onDraw },
+    { onSelect: hooks.onSelect, onCommit: hooks.onCommit, onDraw: hooks.onDraw, onMulti: hooks.onMulti },
   );
 
   // ---------- posició GPS ----------
@@ -185,7 +203,16 @@ export function createPlanView(
   label.add(new Konva.Tag({ fill: '#1d1b19', cornerRadius: 8, opacity: 0.94 }));
   const labelText = new Konva.Text({ text: '', fontSize: 17, fontStyle: 'bold', fill: '#fff', padding: 7 });
   label.add(labelText);
-  toolLayer.add(line, dotA, dotB, label);
+  const marqueeBox = new Konva.Rect({
+    stroke: '#1c7ed6',
+    strokeWidth: 1.5,
+    dash: [6, 4],
+    fill: 'rgba(28,126,214,0.12)',
+    strokeScaleEnabled: false,
+    listening: false,
+    visible: false,
+  });
+  toolLayer.add(line, dotA, dotB, label, marqueeBox);
 
   let tool: Tool = 'pan';
   let a: Pt | null = null;
@@ -276,6 +303,8 @@ export function createPlanView(
   const pointers = new Map<number, Pt>();
   let tapCand: { id: number; x: number; y: number; t: number } | null = null;
   let gesture: { cx: number; cy: number; d: number } | null = null;
+  /** recuadre de selecció en curs (eina «selecciona»): coordenades de pantalla */
+  let marquee: { id: number; x0: number; y0: number; x1: number; y1: number; on: boolean } | null = null;
 
   const local = (e: { clientX: number; clientY: number }) => {
     const r = host.getBoundingClientRect();
@@ -295,8 +324,12 @@ export function createPlanView(
       const onHandle = hit === dotA || hit === dotB || els.isHandle(hit);
       els.pointerDownOn(hit);
       tapCand = onHandle ? null : { id: e.pointerId, x: p.x, y: p.y, t: performance.now() };
+      // en mode «selecciona», arrossegar sobre el buit marca un recuadre; sobre un element seleccionat, el mou
+      marquee = tool === 'select' && !onHandle && !(hit && hit.draggable()) ? { id: e.pointerId, x0: p.x, y0: p.y, x1: p.x, y1: p.y, on: false } : null;
     } else {
       tapCand = null;
+      marquee = null;
+      marqueeBox.visible(false);
       if (stage.isDragging()) stage.stopDrag();
       stage.draggable(false);
       gesture = null;
@@ -308,6 +341,17 @@ export function createPlanView(
     const p = local(e);
     pointers.set(e.pointerId, p);
     if (tapCand && tapCand.id === e.pointerId && Math.hypot(p.x - tapCand.x, p.y - tapCand.y) > TAP_SLOP) tapCand = null;
+    if (marquee && marquee.id === e.pointerId) {
+      marquee.x1 = p.x;
+      marquee.y1 = p.y;
+      if (marquee.on || Math.hypot(p.x - marquee.x0, p.y - marquee.y0) > TAP_SLOP) {
+        marquee.on = true;
+        const a0 = toWorld(Math.min(marquee.x0, p.x), Math.min(marquee.y0, p.y));
+        const a1 = toWorld(Math.max(marquee.x0, p.x), Math.max(marquee.y0, p.y));
+        marqueeBox.setAttrs({ x: a0.x, y: a0.y, width: a1.x - a0.x, height: a1.y - a0.y, visible: true });
+        toolLayer.batchDraw();
+      }
+    }
     if (pointers.size >= 2) {
       const [p1, p2] = [...pointers.values()];
       const cx = (p1.x + p2.x) / 2;
@@ -324,12 +368,22 @@ export function createPlanView(
 
   const pointerEnd = (e: PointerEvent) => {
     if (!pointers.delete(e.pointerId)) return;
+    if (marquee && marquee.id === e.pointerId) {
+      if (marquee.on && e.type === 'pointerup') {
+        const a0 = toWorld(Math.min(marquee.x0, marquee.x1), Math.min(marquee.y0, marquee.y1));
+        const a1 = toWorld(Math.max(marquee.x0, marquee.x1), Math.max(marquee.y0, marquee.y1));
+        els.selectInRect({ x0: a0.x, y0: a0.y, x1: a1.x, y1: a1.y }, true);
+      }
+      marquee = null;
+      marqueeBox.visible(false);
+      toolLayer.batchDraw();
+    }
     if (e.type === 'pointerup' && tapCand && tapCand.id === e.pointerId && performance.now() - tapCand.t < TAP_MAX_MS) {
-      onTap(tapCand.x, tapCand.y);
+      onTap(tapCand.x, tapCand.y, e.shiftKey);
     }
     tapCand = null;
     if (pointers.size < 2) gesture = null;
-    if (pointers.size === 0) stage.draggable(true);
+    if (pointers.size === 0) stage.draggable(tool !== 'select');
   };
   host.addEventListener('pointerup', pointerEnd);
   host.addEventListener('pointercancel', pointerEnd);
@@ -344,9 +398,14 @@ export function createPlanView(
     { passive: false },
   );
 
-  function onTap(sx: number, sy: number) {
+  function onTap(sx: number, sy: number, shift = false) {
     const p = toWorld(sx, sy);
     switch (tool) {
+      case 'select': {
+        const id = els.hit(p);
+        if (id) els.toggleWithGroup(id);
+        break;
+      }
       case 'measure':
         if (!a || b) {
           a = p;
@@ -365,9 +424,13 @@ export function createPlanView(
       case 'draw':
         els.drawTap(p);
         break;
-      default:
+      default: {
         if (els.tapMid(p)) return;
-        els.select(els.hit(p));
+        const id = els.hit(p);
+        // Maj + clic (ratolí amb teclat): afegeix o treu de la selecció com a l'eina «selecciona»
+        if (shift && id) els.toggleWithGroup(id);
+        else els.tapSelect(id);
+      }
     }
   }
 
@@ -402,6 +465,11 @@ export function createPlanView(
       }
       if (tl === 'measure' || tl === 'pick') els.select(null);
       if (tl !== 'pick') els.setPin(null);
+      // amb l'eina «selecciona», un dit arrossegant marca un recuadre en lloc de moure el mapa
+      stage.draggable(tl !== 'select');
+      els.setSelectMode(tl === 'select');
+      marquee = null;
+      marqueeBox.visible(false);
       host.style.cursor = tl === 'pan' ? 'grab' : 'crosshair';
     },
     destroy() {
@@ -416,6 +484,16 @@ export function createPlanView(
     get selectedId() {
       return els.selectedId();
     },
+    get selectedIds() {
+      return els.selectedIds();
+    },
+    selectMany: els.selectMany,
+    selectAll: els.selectAll,
+    selectSameType: els.selectSameType,
+    selectGroupOf: (id) => els.tapSelect(id),
+    groupSelected: els.groupSelected,
+    ungroupSelected: els.ungroupSelected,
+    arrangeSelected: els.arrangeSelected,
     updateSelected: els.updateSelected,
     deleteSelected: els.deleteSelected,
     duplicateSelected: els.duplicateSelected,

@@ -3,7 +3,7 @@
 App per a tauleta (PWA, sense servidor) per fer el plànol d'un espai de festival: cerques el lloc,
 captures l'ortofoto **a escala real** i hi col·loques elements amb les seves mides.
 
-## Estat (Fases 1, 2, 3 i 4 fetes)
+## Estat (Fases 1 a 4 fetes; la 5 en curs)
 **Fase 1 — captura a escala**
 - Cerca de lloc (Nominatim) i botó **On sóc** (GPS).
 - Captura de l'**Ortofoto Territorial de l'ICGC** (25 cm/píxel) del marc que triïs, en **UTM 31N (EPSG:25831)**:
@@ -37,7 +37,15 @@ captures l'ortofoto **a escala real** i hi col·loques elements amb les seves mi
 - Vista prèvia idèntica al fitxer final. **Desa** el baixa; **Comparteix** (si el navegador ho permet, a Android sí) l'envia a Drive, WhatsApp…
 - Tot es fa al dispositiu: sense servidors ni llibreries noves. El PDF el genera un escriptor propi (una pàgina, una imatge, sense JavaScript ni enllaços).
 
-**Encara no**: edició de diversos elements alhora/grups, brúixola, símbols propis en lloc d'emojis.
+**Fase 5 (en curs) — selecció múltiple i grups**
+- Eina **Selecciona**: tocar afegeix o treu elements; arrossegar sobre el buit marca un **recuadre** (una vall només es tria si el recuadre la travessa);
+  amb dos dits es mou el mapa. Amb ratolí: Maj + clic, i Ctrl + A per triar-ho tot. «Tots» i «Mateix tipus» a la barra.
+- Una selecció es **mou junta** i es **gira com un bloc** (nansa de dalt; la mida no es pot canviar en bloc perquè deformaria mides reals).
+- **Ordena**: alinea (esquerra, centre, dreta, dalt, mig, baix) i reparteix amb buits iguals (≥ 3 peces). Un grup compta com una sola peça.
+- **Grups**: Agrupa / Desagrupa. Tocar un membre selecciona tot el grup; tocar-lo un altre cop l'aïlla per editar-lo sol (sense treure'l del grup).
+  Duplicar un grup en crea un de nou. Cada acció és un sol pas de «Desfés».
+
+**Encara no**: brúixola, símbols propis en lloc d'emojis, capes, mesurar des de la teva posició.
 
 ## Comandes
     npm install

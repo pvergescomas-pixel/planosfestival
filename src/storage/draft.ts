@@ -27,6 +27,7 @@ export function isPlanElement(v: unknown): v is PlanElement {
   if (![e.x, e.y, e.w, e.h, e.rot].every(fin)) return false;
   if (e.points !== undefined && !(Array.isArray(e.points) && e.points.length <= 20000 && e.points.every(fin))) return false;
   if (e.color !== undefined && typeof e.color !== 'string') return false;
+  if (e.group !== undefined && !(typeof e.group === 'string' && e.group.length > 0 && e.group.length <= 64)) return false;
   return true;
 }
 
