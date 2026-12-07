@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const run = promisify(execFile);
-const OUT = process.env.SHOTS ?? '/tmp/planol-shots';
+const OUT = process.env.SHOTS ?? join(tmpdir(), 'planol-shots');
 await run('mkdir', ['-p', OUT]);
 const tmp = mkdtempSync(join(tmpdir(), 'e2e-'));
 let seq = 0;
@@ -58,6 +58,9 @@ await context.route(/geoserveis\.icgc\.cat|nominatim\.openstreetmap\.org/, async
 });
 const page = await context.newPage();
 const errors = [];
+await page.addInitScript(() =>
+  addEventListener('securitypolicyviolation', (e) => console.error(`CSP: ${e.violatedDirective} bloqueja ${e.blockedURI}`)),
+);
 page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
 page.on('console', (m) => m.type() === 'error' && errors.push(`console: ${m.text()}`));
 
@@ -233,6 +236,7 @@ try {
 }
 
 console.log(errors.length ? '\nErrors de consola:\n' + [...new Set(errors)].slice(0, 8).join('\n') : '\nCap error de consola');
+if (errors.length) fails.push('errors de consola / CSP');
 await browser.close();
 srv.kill();
 console.log(fails.length ? `\n${fails.length} comprovacions han fallat` : '\nTOT OK');

@@ -10,7 +10,7 @@ import { join } from 'node:path';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const run = promisify(execFile);
 
-export const SHOTS = process.env.SHOTS ?? '/tmp/planol-shots';
+export const SHOTS = process.env.SHOTS ?? join(tmpdir(), 'planol-shots');
 const tmp = mkdtempSync(join(tmpdir(), 'e2e-'));
 let seq = 0;
 const cache = new Map();
@@ -47,6 +47,10 @@ export async function start() {
     await route.fulfill({ status: r.status, body: r.body, headers: { 'content-type': r.type, 'access-control-allow-origin': '*' } });
   });
   const page = await context.newPage();
+  // Qualsevol violació de la Content-Security-Policy ha de fer fallar la prova.
+  await page.addInitScript(() =>
+    addEventListener('securitypolicyviolation', (e) => console.error(`CSP: ${e.violatedDirective} bloqueja ${e.blockedURI}`)),
+  );
   const errors = [];
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   page.on('console', (m) => m.type() === 'error' && errors.push(`console: ${m.text()}`));
@@ -59,6 +63,7 @@ export async function start() {
   };
   const finish = async () => {
     console.log(errors.length ? '\nErrors de consola:\n' + [...new Set(errors)].slice(0, 8).join('\n') : '\nCap error de consola');
+    if (errors.length) fails.push('errors de consola / CSP');
     await browser.close();
     srv.kill();
     console.log(fails.length ? `\n${fails.length} comprovacions han fallat` : '\nTOT OK');

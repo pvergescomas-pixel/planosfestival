@@ -1,0 +1,11 @@
+# Dependabot només obre pull requests al teu repositori; res es fusiona sol: tu ho revises.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5

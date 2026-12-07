@@ -5,19 +5,11 @@ import { fmt, fmtLen, useT } from '../i18n';
 import { groundMetersPerCssPixel, lonLatToUtm } from '../geo/crs';
 import { ORTO_LAYER, ORTO_WMS, TOPO_TILES, fetchCapture, planCapture, type CapturePlan } from '../geo/capture';
 import { createProject } from '../storage/db';
+import { parseHits, type Hit } from '../geo/search';
 
 /** Marge (px) entre el marc de captura i la vora del mapa. */
 const INSET = 28;
 const LAST_VIEW_KEY = 'lastMapView';
-
-interface Hit {
-  name: string;
-  label: string;
-  lat: number;
-  lon: number;
-  /** [sud, nord, oest, est] */
-  bbox?: [number, number, number, number];
-}
 
 function computePlan(map: L.Map): CapturePlan | null {
   const size = map.getSize();
@@ -32,7 +24,7 @@ function computePlan(map: L.Map): CapturePlan | null {
 function loadView(): { lat: number; lng: number; z: number } {
   try {
     const v = JSON.parse(localStorage.getItem(LAST_VIEW_KEY) ?? 'null');
-    if (v && typeof v.lat === 'number') return v;
+    if (v && [v.lat, v.lng, v.z].every(Number.isFinite) && Math.abs(v.lat) <= 90 && Math.abs(v.lng) <= 180 && v.z >= 0 && v.z <= 22) return { lat: v.lat, lng: v.lng, z: v.z };
   } catch {
     /* res */
   }
@@ -138,22 +130,7 @@ export function Capture({ onCancel, onDone }: { onCancel: () => void; onDone: (i
       }).toString();
       const res = await fetch(u);
       if (!res.ok) throw new Error(String(res.status));
-      const data = (await res.json()) as Array<{
-        name?: string;
-        display_name: string;
-        lat: string;
-        lon: string;
-        boundingbox?: string[];
-      }>;
-      setHits(
-        data.map((d) => ({
-          name: d.name || d.display_name.split(',')[0],
-          label: d.display_name,
-          lat: parseFloat(d.lat),
-          lon: parseFloat(d.lon),
-          bbox: d.boundingbox?.length === 4 ? (d.boundingbox.map(parseFloat) as Hit['bbox']) : undefined,
-        })),
-      );
+      setHits(parseHits(await res.json()));
     } catch {
       setHits(null);
       setMsg(t('searchError'));
