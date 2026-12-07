@@ -1,7 +1,7 @@
 import type { ElementKind, PlanElement } from './storage/db';
 
 export type Lang = 'ca' | 'es';
-export type CategoryId = 'escenari' | 'estructures' | 'serveis' | 'menjar' | 'mobiliari' | 'electric' | 'limits' | 'zones';
+export type CategoryId = 'escenari' | 'estructures' | 'serveis' | 'menjar' | 'mobiliari' | 'electric' | 'limits' | 'zones' | 'camp';
 
 export interface CatalogItem {
   id: string;
@@ -29,6 +29,7 @@ export const CATEGORIES: { id: CategoryId; name: Record<Lang, string> }[] = [
   { id: 'electric', name: { ca: 'Electricitat', es: 'Electricidad' } },
   { id: 'limits', name: { ca: 'Límits i accessos', es: 'Límites y accesos' } },
   { id: 'zones', name: { ca: 'Zones', es: 'Zonas' } },
+  { id: 'camp', name: { ca: 'Notes de camp', es: 'Notas de campo' } },
 ];
 
 const C = {
@@ -93,6 +94,12 @@ export const CATALOG: CatalogItem[] = [
   { id: 'zona-vip', cat: 'zones', kind: 'area', name: { ca: 'Zona VIP', es: 'Zona VIP' }, w: 0, h: 0, color: '#ae3ec9', symbol: '', alias: ['vip', 'reservat', 'reservado', 'artistes', 'artistas'] },
   { id: 'aparcament', cat: 'zones', kind: 'area', name: { ca: 'Aparcament', es: 'Aparcamiento' }, w: 0, h: 0, color: '#495057', symbol: '🅿️', alias: ['parking', 'parquing', 'pàrquing', 'estacionament', 'estacionamiento', 'cotxes', 'coches'] },
   { id: 'carrega', cat: 'zones', kind: 'area', name: { ca: 'Càrrega i descàrrega', es: 'Carga y descarga' }, w: 0, h: 0, color: '#f76707', symbol: '🚛', alias: ['carrega', 'carga', 'descarrega', 'descarga', 'logistica', 'muntatge', 'montaje', 'produccio', 'produccion'] },
+
+  // ---- Notes de camp: el que es veu en visitar l'espai i condiciona el muntatge
+  { id: 'arbre', cat: 'camp', kind: 'circle', name: { ca: 'Arbre', es: 'Árbol' }, w: 6, h: 6, color: '#2b8a3e', symbol: '🌳', alias: ['arbres', 'arbol', 'arboles', 'tree', 'pino', 'palmera', 'ombra', 'sombra'] },
+  { id: 'obstacle', cat: 'camp', kind: 'rect', name: { ca: 'Obstacle / perill', es: 'Obstáculo / peligro' }, w: 2, h: 2, color: '#e03131', symbol: '⚠️', alias: ['obstacle', 'obstaculo', 'perill', 'peligro', 'desnivell', 'desnivel', 'escales', 'escaleras', 'tapa', 'pou', 'reixa', 'rejilla', 'forat', 'agujero', 'fanal', 'farola'] },
+  { id: 'nota', cat: 'camp', kind: 'circle', name: { ca: 'Nota de camp', es: 'Nota de campo' }, w: 1.2, h: 1.2, color: '#495057', symbol: '📝', alias: ['notes', 'notas', 'apunt', 'anotacio', 'anotacion', 'recordatori', 'recordatorio'] },
+  { id: 'referencia', cat: 'camp', kind: 'circle', name: { ca: 'Punt de referència', es: 'Punto de referencia' }, w: 0.8, h: 0.8, color: '#0ca678', symbol: '📍', alias: ['referencia', 'marca', 'piquet', 'estaca', 'mesura', 'medida'] },
 ];
 
 export const CATALOG_BY_ID: Record<string, CatalogItem> = Object.fromEntries(CATALOG.map((c) => [c.id, c]));

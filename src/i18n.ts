@@ -76,6 +76,22 @@ const ca = {
   needPoints: 'Calen almenys {n} punts.',
   nPoints: '{n} punts',
   vertexHint: 'Arrossega els cercles per canviar la forma; toca un «+» per afegir un punt.',
+  // Fase 3 · treball de camp
+  locate: 'Ubicació',
+  gpsSearching: 'Cercant el GPS…',
+  gpsAcc: 'Precisió ±{n} m',
+  gpsOutside: 'Fora de l’àrea capturada ({n} m)',
+  gpsDenied: 'Permís d’ubicació denegat. Activa’l als ajustos del navegador i torna-ho a provar.',
+  gpsCenter: 'Centra',
+  gpsFollow: 'Segueix',
+  gpsOffBtn: 'Atura',
+  calibrate: 'Corregeix',
+  calibHint: 'Toca al plànol el punt on ets ara mateix. El GPS d’una tauleta pot fallar 5–10 m; així es corregeix.',
+  calibFar: 'Això és a més de {n} m del que diu el GPS: toca el punt on ets de veritat.',
+  calibActive: 'Correcció {n} m',
+  calibReset: 'Treu la correcció',
+  addHere: 'Afegeix aquí',
+  recent: 'Recents',
 } as const;
 
 const es: Record<keyof typeof ca, string> = {
@@ -154,6 +170,22 @@ const es: Record<keyof typeof ca, string> = {
   needPoints: 'Hacen falta al menos {n} puntos.',
   nPoints: '{n} puntos',
   vertexHint: 'Arrastra los círculos para cambiar la forma; toca un «+» para añadir un punto.',
+  // Fase 3 · trabajo de campo
+  locate: 'Ubicación',
+  gpsSearching: 'Buscando el GPS…',
+  gpsAcc: 'Precisión ±{n} m',
+  gpsOutside: 'Fuera del área capturada ({n} m)',
+  gpsDenied: 'Permiso de ubicación denegado. Actívalo en los ajustes del navegador y vuelve a probar.',
+  gpsCenter: 'Centrar',
+  gpsFollow: 'Seguir',
+  gpsOffBtn: 'Parar',
+  calibrate: 'Corregir',
+  calibHint: 'Toca en el plano el punto donde estás ahora mismo. El GPS de una tablet puede fallar 5–10 m; así se corrige.',
+  calibFar: 'Eso está a más de {n} m de lo que dice el GPS: toca el punto donde estás de verdad.',
+  calibActive: 'Corrección {n} m',
+  calibReset: 'Quitar la corrección',
+  addHere: 'Añadir aquí',
+  recent: 'Recientes',
 };
 
 export type Lang = 'ca' | 'es';

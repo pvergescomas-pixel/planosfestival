@@ -4,6 +4,7 @@ import { fmt, fmtLen, useT } from '../i18n';
 import type { PlanElement } from '../storage/db';
 import type { DrawState } from './planView';
 import { polygonArea, polylineLength } from './geometry';
+import { qualityOf } from '../geo/locate';
 
 // ------------------------------------------------------------------ afegir: "Què hi poses?"
 
@@ -25,9 +26,12 @@ function Swatch({ item }: { item: CatalogItem }) {
 export function AddSheet({
   onChoose,
   onCancel,
+  recent = [],
 }: {
   onChoose: (item: CatalogItem | null, parsed: ParsedInput) => void;
   onCancel: () => void;
+  /** els últims elements triats: un toc i a la llista */
+  recent?: CatalogItem[];
 }) {
   const { t, lang } = useT();
   const [text, setText] = useState('');
@@ -68,6 +72,20 @@ export function AddSheet({
         />
       </form>
 
+      {!typing && recent.length > 0 && (
+        <div class="cats recent" data-testid="recent" aria-label={t('recent')}>
+          <span class="lab">{t('recent')}</span>
+          {recent.map((i) => (
+            <button key={i.id} data-recent={i.id} onClick={() => onChoose(i, parsed)}>
+              <span class="e" style={{ background: i.color }}>
+                {i.symbol || (i.kind === 'line' ? '┈' : '▱')}
+              </span>
+              {i.name[lang]}
+            </button>
+          ))}
+        </div>
+      )}
+
       {!typing && (
         <div class="cats" role="tablist" aria-label={t('addBrowse')}>
           {CATEGORIES.map((c) => (
@@ -103,6 +121,88 @@ export function AddSheet({
           </li>
         )}
       </ul>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ posició GPS
+
+export type GpsState = 'wait' | 'on' | 'denied' | 'unavailable';
+
+export function GpsChip({
+  state,
+  acc,
+  outside,
+  follow,
+  offsetM,
+  onFollow,
+  onCalibrate,
+  onResetOffset,
+  onStop,
+}: {
+  state: GpsState;
+  acc: number;
+  /** metres que la posició cau fora de l'àrea capturada (0 = dins) */
+  outside: number;
+  follow: boolean;
+  /** mida de la correcció manual aplicada (m), o null */
+  offsetM: number | null;
+  onFollow: () => void;
+  onCalibrate: () => void;
+  onResetOffset: () => void;
+  onStop: () => void;
+}) {
+  const { t } = useT();
+  const ok = state === 'on';
+  const q = ok ? qualityOf(acc) : 'poor';
+  const text =
+    state === 'wait'
+      ? t('gpsSearching')
+      : state === 'denied'
+        ? t('gpsDenied')
+        : state === 'unavailable'
+          ? t('gpsError')
+          : outside > 0
+            ? t('gpsOutside', { n: fmt(outside, 0) })
+            : t('gpsAcc', { n: fmt(acc, 0) });
+  return (
+    <div class="gpschip" data-testid="gpschip" data-state={state} data-quality={q} role="status">
+      <span class={`q q-${ok ? q : state === 'wait' ? 'wait' : 'poor'}`} aria-hidden="true" />
+      <span class="tx" data-testid="gps-text">
+        {text}
+      </span>
+      {ok && (
+        <>
+          <button class={`ic${follow ? ' on' : ''}`} onClick={onFollow} aria-label={t('gpsCenter')} title={t('gpsFollow')} data-testid="gps-follow">
+            🎯
+          </button>
+          <button class="ic" onClick={onCalibrate} title={t('calibrate')} data-testid="gps-calibrate">
+            ⌖ <span class="lbl">{t('calibrate')}</span>
+          </button>
+          {offsetM !== null && (
+            <button class="ic on" onClick={onResetOffset} title={t('calibReset')} data-testid="gps-offset">
+              {t('calibActive', { n: fmt(offsetM, 1) })} ✕
+            </button>
+          )}
+        </>
+      )}
+      <button class="ic" onClick={onStop} aria-label={t('gpsOffBtn')} title={t('gpsOffBtn')} data-testid="gps-stop">
+        ✕
+      </button>
+    </div>
+  );
+}
+
+export function CalibBar({ msg, onCancel }: { msg: string; onCancel: () => void }) {
+  const { t } = useT();
+  return (
+    <div class="floatbar pickbar" data-testid="calibbar">
+      <p>{msg || t('calibHint')}</p>
+      <div class="row">
+        <button class="btn ghost-dark" onClick={onCancel}>
+          {t('cancel')}
+        </button>
+      </div>
     </div>
   );
 }

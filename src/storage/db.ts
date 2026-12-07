@@ -62,13 +62,15 @@ interface Schema extends DBSchema {
 }
 
 let dbp: Promise<IDBPDatabase<Schema>> | null = null;
+/** la base ja oberta, per poder escriure sense esperar res (vegeu saveProject) */
+let opened: IDBPDatabase<Schema> | null = null;
 function db() {
   dbp ??= openDB<Schema>('planol-festival', 1, {
     upgrade(d) {
       d.createObjectStore('projects', { keyPath: 'id' });
       d.createObjectStore('images');
     },
-  });
+  }).then((d) => (opened = d));
   return dbp;
 }
 
@@ -90,9 +92,14 @@ export async function getBaseImage(id: string): Promise<Blob | undefined> {
   return (await db()).get('images', id);
 }
 
-export async function saveProject(p: Project): Promise<void> {
+/**
+ * Desa el projecte. Si la base ja és oberta, l'escriptura s'emet a l'instant (en el mateix pas, sense cap `await` abans):
+ * és el que cal quan la pàgina s'amaga o es tanca i no hi ha temps d'esperar res.
+ */
+export function saveProject(p: Project): Promise<void> {
   p.updatedAt = Date.now();
-  await (await db()).put('projects', p);
+  const write = (d: IDBPDatabase<Schema>) => d.put('projects', p).then(() => undefined);
+  return opened ? write(opened) : db().then(write);
 }
 
 export async function deleteProject(id: string): Promise<void> {

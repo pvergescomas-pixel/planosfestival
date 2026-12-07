@@ -204,7 +204,7 @@ try {
   check(Math.abs(o2.x - o1.x + 100) < 14 && Math.abs(o2.y - o1.y + 50) < 14, 'Arrossegar amb un dit desplaça el plànol', `Δ(${(o2.x - o1.x).toFixed(0)}, ${(o2.y - o1.y).toFixed(0)}) esperat (-100, -50)`);
 
   // després del pessic, tornar a "Ajusta" recupera la vista sencera
-  await page.getByText('Ajusta').click();
+  await page.click('[data-testid=tool-fit]');
   const fit = await page.evaluate(() => window.__planView.scale);
   check(fit > 0 && fit < s1, 'Ajusta torna a mostrar el plànol sencer', `${fit.toFixed(2)} px/m`);
 
@@ -212,7 +212,7 @@ try {
   await page.reload();
   await page.waitForSelector('[data-testid=scalebar]');
   check(true, 'Després de recarregar, el plànol continua a l\'editor (IndexedDB)');
-  await page.getByText('Plànols').first().click();
+  await page.click('[data-testid=btn-back]');
   await page.waitForSelector('[data-testid=project-card]');
   check((await page.locator('[data-testid=project-card]').count()) === 1, 'El plànol apareix a la llista');
   await page.screenshot({ path: `${OUT}/6-home-with-project.png` });

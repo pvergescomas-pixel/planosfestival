@@ -278,7 +278,7 @@ try {
   await shot('p2-6-reloaded');
 
   // vista general amb tots els elements
-  await page.getByText('Ajusta').click();
+  await page.click('[data-testid=tool-fit]');
   await shot('p2-7-fit');
 
 } catch (e) {

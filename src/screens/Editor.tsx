@@ -2,12 +2,16 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { fmt, fmtDate, fmtLen, useT } from '../i18n';
 import { getBaseImage, getProject, newId, saveProject, type PlanElement, type Project } from '../storage/db';
 import { NICE, createPlanView, gridStep, type DrawState, type PlanView, type Tool } from '../editor/planView';
-import { makeElements, type CatalogItem, type ParsedInput } from '../catalog';
-import { lonLatToUtm } from '../geo/crs';
+import { CATALOG_BY_ID, makeElements, type CatalogItem, type ParsedInput } from '../catalog';
+import { MAX_CALIBRATION_M, applyOffset, calibrate, outsideBy, toPlan, trackPosition, type Fix } from '../geo/locate';
+import { createKeepAwake, type KeepAwake } from '../geo/wakelock';
+import { loadRecents, pushRecent } from '../recents';
+import { clearDraft, readDraft, writeDraft } from '../storage/draft';
 import { minPoints, type Pt } from '../editor/geometry';
-import { AddSheet, ContextBar, DrawBar, PickBar, SummaryPanel } from '../editor/ui';
+import { AddSheet, CalibBar, ContextBar, DrawBar, GpsChip, PickBar, SummaryPanel, type GpsState } from '../editor/ui';
 
-type Mode = 'idle' | 'pick' | 'sheet' | 'draw';
+type Mode = 'idle' | 'pick' | 'sheet' | 'draw' | 'calib';
+const isCatalogId = (id: string) => Object.hasOwn(CATALOG_BY_ID, id);
 
 export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
   const { t, lang } = useT();
@@ -35,6 +39,18 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
   const [msg, setMsg] = useState('');
   const [gpsBusy, setGpsBusy] = useState(false);
 
+  // posició en viu (Fase 3). `rawRef` = el que diu el GPS; `fix` = ja amb la correcció manual
+  const [track, setTrack] = useState<'off' | GpsState>('off');
+  const [fix, setFix] = useState<Fix | null>(null);
+  const rawRef = useRef<Fix | null>(null);
+  const offsetRef = useRef<Pt | null>(null);
+  const [offset, setOffset] = useState<Pt | null>(null);
+  const [follow, setFollow] = useState(false);
+  const followRef = useRef(false);
+  const stopRef = useRef<(() => void) | null>(null);
+  const awakeRef = useRef<KeepAwake | null>(null);
+  const [recentIds, setRecentIds] = useState<string[]>(() => loadRecents(isCatalogId));
+
   // historial (instantànies JSON dels elements) i desat
   const hist = useRef({ past: [] as string[], future: [] as string[], cur: '[]' });
   const [histN, setHistN] = useState({ undo: 0, redo: 0 });
@@ -49,14 +65,20 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
     if (saveTimer.current !== undefined) {
       clearTimeout(saveTimer.current);
       saveTimer.current = undefined;
-      if (projectRef.current) void saveProject(projectRef.current);
+      const p = projectRef.current;
+      if (p) {
+        const done = saveProject(p);
+        const at = p.updatedAt; // saveProject l'estampa a l'instant
+        void done.then(() => clearDraft(p.id, at)).catch(() => {});
+      }
     }
   }
   function scheduleSave(els: PlanElement[]) {
     if (!projectRef.current) return;
     projectRef.current = { ...projectRef.current, elements: els };
+    writeDraft(projectRef.current.id, els); // còpia síncrona: sobreviu encara que es tanqui la pàgina ara mateix
     clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(flushSave, 400);
+    saveTimer.current = window.setTimeout(flushSave, 150); // curt: cada canvi és un gest complet, no un flux continu
   }
 
   function onCommit(els: PlanElement[]) {
@@ -103,6 +125,12 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
       const blob = p && (await getBaseImage(id));
       if (!alive) return;
       if (!p || !blob) return setProject(null);
+      // Un canvi fet just abans de tancar pot haver quedat només al diari: es recupera
+      const draft = readDraft(id, p.updatedAt);
+      if (draft) {
+        p.elements = draft;
+        void saveProject(p).then(() => clearDraft(id, p.updatedAt)).catch(() => {});
+      }
       url = URL.createObjectURL(blob);
       const img = new Image();
       img.src = url;
@@ -115,7 +143,14 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
         onScale: setScale,
         onSelect: (el, activeV) => setSel(el ? { el, activeV } : null),
         onCommit,
+        onUserMove: () => {
+          if (followRef.current) {
+            followRef.current = false;
+            setFollow(false);
+          }
+        },
         onPick: (pt) => {
+          if (modeRef.current === 'calib') return finishCalib(pt);
           pendingRef.current = pt;
           setMsg('');
           changeMode('sheet');
@@ -141,6 +176,9 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
       document.removeEventListener('visibilitychange', onHide);
       window.removeEventListener('pagehide', flushSave);
       flushSave();
+      stopRef.current?.();
+      stopRef.current = null;
+      awakeRef.current?.off();
       viewRef.current?.destroy();
       viewRef.current = null;
       if (url) URL.revokeObjectURL(url);
@@ -164,7 +202,7 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
         viewRef.current?.deleteSelected();
       } else if (k === 'escape') {
         if (modeRef.current === 'draw') cancelDraw();
-        else if (modeRef.current === 'pick' || modeRef.current === 'sheet') endAdd();
+        else if (modeRef.current === 'pick' || modeRef.current === 'sheet' || modeRef.current === 'calib') endAdd();
         else viewRef.current?.select(null);
       }
     };
@@ -220,14 +258,15 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
   }
   function pickGps() {
     const base = projectRef.current?.base;
+    // amb el seguiment actiu ja tenim la posició (i la correcció manual): no cal tornar a demanar-la
+    if (rawRef.current) return pickAt(applyOffset(rawRef.current.p, offsetRef.current));
     if (!base || !navigator.geolocation) return setMsg(t('gpsError'));
     setGpsBusy(true);
     setMsg('');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setGpsBusy(false);
-        const [e, n] = lonLatToUtm(pos.coords.longitude, pos.coords.latitude);
-        pickAt({ x: Math.round((e - base.bbox.minE) * 100) / 100, y: Math.round((base.bbox.maxN - n) * 100) / 100 });
+        pickAt(toPlan(base, pos.coords.longitude, pos.coords.latitude));
       },
       () => {
         setGpsBusy(false);
@@ -242,6 +281,7 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
     if (!at) return;
     const created = makeElements(item, parsed, at, newId, lang);
     if (!created.length) return;
+    if (item) setRecentIds(pushRecent(item.id, isCatalogId));
     pendingRef.current = null;
     view.setPin(null);
     if (created[0].kind === 'line' || created[0].kind === 'area') {
@@ -287,6 +327,86 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
     changeMode('draw');
   }
 
+  // ---------------------------------------------------------------- posició en viu (Fase 3)
+  function showFix() {
+    const raw = rawRef.current;
+    if (!raw) return;
+    const p = applyOffset(raw.p, offsetRef.current);
+    setFix({ ...raw, p });
+    viewRef.current?.setPosition(p, raw.acc);
+    if (followRef.current) viewRef.current?.centerOn(p);
+  }
+  function startTrack() {
+    const base = projectRef.current?.base;
+    if (!base || stopRef.current) return;
+    setTrack('wait');
+    (awakeRef.current ??= createKeepAwake()).on(); // la pantalla no s'apaga mentre camines
+    stopRef.current = trackPosition(base, {
+      fix: (f) => {
+        rawRef.current = f;
+        setTrack('on');
+        showFix();
+      },
+      error: (e) => {
+        if (e === 'timeout') return; // segueix buscant
+        if (e === 'denied') {
+          stopRef.current?.();
+          stopRef.current = null;
+          awakeRef.current?.off();
+          setTrack('denied');
+        } else if (!rawRef.current) setTrack('unavailable');
+      },
+    });
+  }
+  function stopTrack() {
+    stopRef.current?.();
+    stopRef.current = null;
+    awakeRef.current?.off();
+    rawRef.current = null;
+    offsetRef.current = null;
+    followRef.current = false;
+    setOffset(null);
+    setFix(null);
+    setFollow(false);
+    setTrack('off');
+    viewRef.current?.setPosition(null);
+    if (modeRef.current === 'calib') endAdd();
+  }
+  function toggleFollow() {
+    const on = !followRef.current;
+    followRef.current = on;
+    setFollow(on);
+    if (on) showFix();
+  }
+  function startCalib() {
+    if (!rawRef.current) return;
+    resetMode();
+    setSel(null);
+    setTool('pick');
+    viewRef.current?.setTool('pick');
+    changeMode('calib');
+  }
+  function finishCalib(pt: Pt) {
+    const raw = rawRef.current;
+    if (!raw) return endAdd();
+    const off = calibrate(raw.p, pt);
+    if (!off) return setMsg(t('calibFar', { n: MAX_CALIBRATION_M }));
+    offsetRef.current = off;
+    setOffset(off);
+    showFix();
+    endAdd();
+  }
+  function resetOffset() {
+    offsetRef.current = null;
+    setOffset(null);
+    showFix();
+  }
+  function addHere() {
+    if (!fix) return;
+    startAdd();
+    pickAt(fix.p);
+  }
+
   // ---------------------------------------------------------------- nom del plànol
   async function commitName() {
     const p = projectRef.current;
@@ -304,13 +424,14 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
   const bar = NICE.find((n) => n * scale >= 80) ?? NICE[NICE.length - 1];
   const barLabel = bar >= 1000 ? `${fmt(bar / 1000, 0)} km` : `${fmt(bar, 1)} m`;
   const base = project?.base;
+  const outside = base && fix ? outsideBy(fix.p, base.w * base.pxSize, base.h * base.pxSize) : 0;
   const hint =
     tool === 'measure' ? t('measureHint') : sel && mode === 'idle' && (sel.el.kind === 'line' || sel.el.kind === 'area') ? t('vertexHint') : '';
 
   return (
     <div class="screen editor">
       <header class="bar">
-        <button class="btn ghost" onClick={onBack}>
+        <button class="btn ghost" onClick={onBack} data-testid="btn-back" aria-label={t('plans')}>
           ‹ <span class="lbl">{t('plans')}</span>
         </button>
         <input
@@ -328,6 +449,9 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
         <button class="btn tool" onClick={redo} disabled={!histN.redo || mode === 'draw'} aria-label={t('redo')} data-testid="btn-redo">
           ↷
         </button>
+        <button class={`btn tool keep${track !== 'off' ? ' on' : ''}`} onClick={track === 'off' ? startTrack : stopTrack} data-testid="tool-locate">
+          📍 <span class="lbl">{t('locate')}</span>
+        </button>
         <button class={`btn tool${tool === 'measure' ? ' on' : ''}`} onClick={() => changeTool(tool === 'measure' ? 'pan' : 'measure')} data-testid="tool-measure">
           📏 <span class="lbl">{t('measure')}</span>
         </button>
@@ -337,7 +461,7 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
         <button class={`btn tool${grid ? ' on' : ''}`} onClick={() => changeGrid(!grid)} data-testid="tool-grid">
           ▦ <span class="lbl">{t('grid')}</span>
         </button>
-        <button class="btn tool" onClick={() => viewRef.current?.fit()}>
+        <button class="btn tool" onClick={() => viewRef.current?.fit()} data-testid="tool-fit" aria-label={t('fit')} title={t('fit')}>
           ⤢ <span class="lbl">{t('fit')}</span>
         </button>
         <button class={`btn tool${summary ? ' on' : ''}`} onClick={() => (setSummary(!summary), setInfo(false))} data-testid="tool-summary">
@@ -378,14 +502,34 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
 
         {hint && <div class="toast">{hint}</div>}
 
+        {track !== 'off' && (
+          <GpsChip
+            state={track}
+            acc={fix?.acc ?? 0}
+            outside={outside}
+            follow={follow}
+            offsetM={offset ? Math.hypot(offset.x, offset.y) : null}
+            onFollow={toggleFollow}
+            onCalibrate={startCalib}
+            onResetOffset={resetOffset}
+            onStop={stopTrack}
+          />
+        )}
+
         {/* afegir */}
         {base && mode === 'idle' && tool === 'pan' && !summary && !info && (
           <button class={`fab${sel ? ' up' : ''}`} onClick={startAdd} data-testid="fab-add">
             ＋ {t('add')}
           </button>
         )}
+        {base && mode === 'idle' && tool === 'pan' && !summary && !info && track === 'on' && fix && outside === 0 && (
+          <button class={`fab here${sel ? ' up' : ''}`} onClick={addHere} data-testid="fab-here">
+            📍 {t('addHere')}
+          </button>
+        )}
+        {mode === 'calib' && <CalibBar msg={msg} onCancel={endAdd} />}
         {mode === 'pick' && <PickBar msg={msg} busy={gpsBusy} onGps={pickGps} onCenter={() => pickAt(viewRef.current!.centerWorld())} onCancel={endAdd} />}
-        {mode === 'sheet' && <AddSheet onChoose={choose} onCancel={() => changeMode('pick')} />}
+        {mode === 'sheet' && <AddSheet onChoose={choose} onCancel={() => changeMode('pick')} recent={recentIds.map((i) => CATALOG_BY_ID[i]).filter(Boolean)} />}
         {mode === 'draw' && draw && <DrawBar st={draw} msg={msg} onUndo={undoDrawPoint} onDone={doneDraw} onCancel={cancelDraw} />}
         {mode === 'idle' && sel && (
           <ContextBar

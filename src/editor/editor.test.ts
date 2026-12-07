@@ -73,6 +73,15 @@ describe('searchCatalog', () => {
     expect(first('foodtruck')).toBe('food-truck');
     expect(first('generadors')).toBe('generador');
   });
+  it('notes de camp', () => {
+    expect(first('arbre')).toBe('arbre');
+    expect(first('árbol')).toBe('arbre');
+    expect(first('perill')).toBe('obstacle');
+    expect(first('peligro')).toBe('obstacle');
+    expect(first('nota')).toBe('nota');
+    expect(first('referencia')).toBe('referencia');
+    expect(first('desnivell')).toBe('obstacle');
+  });
   it('prefixos mentre escrius', () => {
     expect(first('esc')).toBe('escenari');
     expect(first('gen')).toBe('generador');

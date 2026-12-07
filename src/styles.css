@@ -149,7 +149,8 @@ button { cursor: pointer; }
 .btn.ghost-dark { background: transparent; color: var(--ink); border-color: var(--line); }
 .btn.tool:disabled { opacity: .35; }
 .bar .btn.tool { padding: 0 12px; }
-@media (max-width: 1180px) { .bar .lbl { display: none; } .bar .title { width: min(260px, 30vw); } }
+/* tauleta de 10": només icones, menys «Ubicació» (el botó que més es fa servir al camp) */
+@media (max-width: 1400px) { .bar .lbl { display: none; } .bar .btn.keep .lbl { display: inline; } .bar .title { width: min(260px, 26vw); } }
 
 .fab {
   position: absolute; z-index: 20; right: 18px; bottom: 34px; min-height: 60px; padding: 0 26px;
@@ -222,3 +223,29 @@ button { cursor: pointer; }
 .summary .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
 .summary .muted { color: var(--muted); }
 .info.summary { max-height: calc(100% - 28px); overflow: auto; }
+
+/* ---------- fase 3: treball de camp ---------- */
+.gpschip {
+  position: absolute; z-index: 15; left: 12px; top: 12px; max-width: calc(100% - 110px); display: flex; align-items: center; gap: 8px;
+  background: #1d1b19ee; color: #fff; border-radius: 999px; padding: 5px 6px 5px 14px; font-size: 15px; box-shadow: 0 4px 14px #0006;
+}
+.gpschip .tx { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gpschip .q { flex: none; width: 12px; height: 12px; border-radius: 50%; background: #868e96; box-shadow: 0 0 0 3px #ffffff2e; }
+.gpschip .q-good { background: #51cf66; }
+.gpschip .q-fair { background: #fcc419; }
+.gpschip .q-poor { background: #ff6b6b; }
+.gpschip .q-wait { background: #74c0fc; animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+.gpschip .ic {
+  flex: none; min-height: 40px; min-width: 40px; padding: 0 12px; border-radius: 999px; border: 0; background: #ffffff1f; color: #fff;
+  font-weight: 600; font-size: 14px; white-space: nowrap;
+}
+.gpschip .ic.on { background: #1c7ed6; }
+.gpschip .ic:active { transform: scale(.96); }
+@media (max-width: 1180px) { .gpschip .lbl { display: none; } }
+@media (max-width: 900px) { .toast { top: 64px; } }
+.fab.here { right: 206px; background: #1c7ed6; }
+.cats.recent { align-items: center; }
+.cats.recent .lab { flex: none; color: var(--muted); font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding-right: 2px; }
+.cats.recent button { display: inline-flex; align-items: center; gap: 8px; padding-left: 6px; }
+.cats.recent .e { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 15px; color: #fff; }

@@ -32,6 +32,8 @@ export interface PlanViewHooks {
   /** s'ha triat un punt (mode pick), en metres del plànol */
   onPick(p: Pt): void;
   onDraw(s: DrawState | null): void;
+  /** l'usuari ha mogut el plànol amb el dit/ratolí (desplaçar, pessic, roda): atura el «segueix-me» */
+  onUserMove?(): void;
 }
 
 export interface PlanView {
@@ -53,6 +55,12 @@ export interface PlanView {
   duplicateSelected(): void;
   deleteVertex(): boolean;
   setPin(p: Pt | null): void;
+
+  /** punt blau «sóc aquí» amb el cercle de precisió (radi en metres reals); null = amagat */
+  setPosition(p: Pt | null, accuracyM?: number): void;
+  /** desplaça el plànol perquè `p` quedi al centre de la pantalla (sense canviar el zoom) */
+  centerOn(p: Pt): void;
+  readonly position: Pt | null;
 
   // dibuix de línies i àrees
   startDraw(el: PlanElement): void;
@@ -101,8 +109,9 @@ export function createPlanView(
   const gridLayer = new Konva.Layer({ listening: false, visible: false });
   const elLayer = new Konva.Layer(); // elements del plànol
   const hLayer = new Konva.Layer(); // transformador, manetes, pin, dibuix en curs
+  const posLayer = new Konva.Layer({ listening: false }); // posició GPS
   const toolLayer = new Konva.Layer(); // cinta mètrica
-  stage.add(baseLayer, gridLayer, elLayer, hLayer, toolLayer);
+  stage.add(baseLayer, gridLayer, elLayer, posLayer, hLayer, toolLayer);
 
   baseLayer.add(new Konva.Image({ image: img, x: 0, y: 0, width: W, height: H }));
 
@@ -133,6 +142,22 @@ export function createPlanView(
     { stage, elLayer, hLayer, snapOn: () => snapOn, newId },
     { onSelect: hooks.onSelect, onCommit: hooks.onCommit, onDraw: hooks.onDraw },
   );
+
+  // ---------- posició GPS ----------
+  const posAcc = new Konva.Circle({ radius: 1, fill: 'rgba(28,126,214,0.16)', stroke: '#1c7ed6', strokeWidth: 1, strokeScaleEnabled: false });
+  const posDot = new Konva.Group();
+  posDot.add(
+    new Konva.Circle({ radius: 11, fill: '#ffffff', shadowColor: '#000', shadowBlur: 6, shadowOpacity: 0.35 }),
+    new Konva.Circle({ radius: 7.5, fill: '#1c7ed6' }),
+  );
+  const posGroup = new Konva.Group({ visible: false });
+  posGroup.add(posAcc, posDot);
+  posLayer.add(posGroup);
+  let position: Pt | null = null;
+  const placeDot = () => {
+    const s = stage.scaleX();
+    posDot.scale({ x: 1 / s, y: 1 / s });
+  };
 
   // ---------- cinta mètrica ----------
   const line = new Konva.Line({
@@ -217,6 +242,7 @@ export function createPlanView(
   const maxScale = 40;
 
   function scaleChanged(s: number) {
+    placeDot();
     redrawMeasure();
     els.onScaleChange();
     hooks.onScale(s);
@@ -290,6 +316,7 @@ export function createPlanView(
       if (gesture && gesture.d > 0 && d > 0) {
         stage.position({ x: stage.x() + cx - gesture.cx, y: stage.y() + cy - gesture.cy });
         zoomAt({ x: cx, y: cy }, stage.scaleX() * (d / gesture.d));
+        hooks.onUserMove?.();
       }
       gesture = { cx, cy, d };
     }
@@ -312,6 +339,7 @@ export function createPlanView(
     (e) => {
       e.preventDefault();
       zoomAt(local(e), stage.scaleX() * (e.deltaY < 0 ? 1.15 : 1 / 1.15));
+      hooks.onUserMove?.();
     },
     { passive: false },
   );
@@ -344,6 +372,9 @@ export function createPlanView(
   }
 
   stage.on('dragmove', () => hooks.onScale(stage.scaleX()));
+  stage.on('dragstart', (e) => {
+    if (e.target === stage) hooks.onUserMove?.();
+  });
 
   const ro = new ResizeObserver(() => resize());
   ro.observe(host);
@@ -390,6 +421,25 @@ export function createPlanView(
     duplicateSelected: els.duplicateSelected,
     deleteVertex: els.deleteActiveVertex,
     setPin: els.setPin,
+    setPosition(p, accuracyM = 0) {
+      position = p;
+      posGroup.visible(!!p);
+      if (p) {
+        posAcc.position(p);
+        posAcc.radius(Math.max(0.5, accuracyM));
+        posDot.position(p);
+        placeDot();
+      }
+      posLayer.batchDraw();
+    },
+    centerOn(p) {
+      const s = stage.scaleX();
+      stage.position({ x: stage.width() / 2 - p.x * s, y: stage.height() / 2 - p.y * s });
+      stage.batchDraw();
+    },
+    get position() {
+      return position;
+    },
     startDraw: els.startDraw,
     extendSelected: els.extendSelected,
     undoDrawPoint: els.undoDrawPoint,
