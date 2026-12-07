@@ -1,7 +1,11 @@
 import Konva from 'konva';
-import type { Project } from '../storage/db';
+import { newId, type PlanElement, type Project } from '../storage/db';
 import { distance } from '../geo/crs';
 import { fmt } from '../i18n';
+import { createElements, type DrawState } from './elements';
+import type { Pt } from './geometry';
+
+export type { DrawState } from './elements';
 
 /** Longituds "rodones" per a la quadrícula i la barra d'escala (metres). */
 export const NICE = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000];
@@ -11,21 +15,61 @@ export function gridStep(pxPerMeter: number): number {
   return NICE.find((n) => n * pxPerMeter >= 50) ?? NICE[NICE.length - 1];
 }
 
-export type Tool = 'pan' | 'measure';
+/**
+ * pan     = mode normal: arrossegar desplaça, tocar un element el selecciona
+ * measure = cinta mètrica
+ * pick    = esperant que triïs un punt per afegir-hi alguna cosa
+ * draw    = dibuixant una vall / cable / zona punt a punt
+ */
+export type Tool = 'pan' | 'measure' | 'pick' | 'draw';
 
 export interface PlanViewHooks {
   /** píxels de pantalla per metre, cada cop que canvia el zoom */
   onScale(pxPerMeter: number): void;
+  onSelect(el: PlanElement | null, activeVertex: number | null): void;
+  /** edició completa feta (soltar, escalar, afegir, esborrar…) */
+  onCommit(els: PlanElement[]): void;
+  /** s'ha triat un punt (mode pick), en metres del plànol */
+  onPick(p: Pt): void;
+  onDraw(s: DrawState | null): void;
 }
 
 export interface PlanView {
   fit(): void;
   setGrid(on: boolean): void;
+  setSnap(on: boolean): void;
   setTool(t: Tool): void;
   resize(): void;
   destroy(): void;
+
+  // elements
+  setElements(els: PlanElement[]): void;
+  getElements(): PlanElement[];
+  addElements(els: PlanElement[]): void;
+  select(id: string | null): void;
+  readonly selectedId: string | null;
+  updateSelected(patch: Partial<Pick<PlanElement, 'w' | 'h' | 'rot' | 'label' | 'color'>>): void;
+  deleteSelected(): void;
+  duplicateSelected(): void;
+  deleteVertex(): boolean;
+  setPin(p: Pt | null): void;
+
+  // dibuix de línies i àrees
+  startDraw(el: PlanElement): void;
+  extendSelected(): void;
+  undoDrawPoint(): void;
+  finishDraw(): boolean;
+  cancelDraw(): void;
+
+  /** centre de la zona visible, en metres del plànol */
+  centerWorld(): Pt;
+  /** mida del plànol en metres */
+  readonly size: { w: number; h: number };
+
   /** per a proves i per a posicionar coses: metres del plànol → píxels CSS dins del contenidor */
   worldToScreen(x: number, y: number): { x: number; y: number };
+  /** per a proves: on és (a pantalla) un ancoratge del Transformer de l'element seleccionat */
+  anchorPos(name: string): { x: number; y: number } | null;
   readonly scale: number;
   /** distància mesurada ara mateix (m), o null */
   readonly measurement: number | null;
@@ -55,8 +99,10 @@ export function createPlanView(
   });
   const baseLayer = new Konva.Layer({ listening: false });
   const gridLayer = new Konva.Layer({ listening: false, visible: false });
-  const toolLayer = new Konva.Layer();
-  stage.add(baseLayer, gridLayer, toolLayer);
+  const elLayer = new Konva.Layer(); // elements del plànol
+  const hLayer = new Konva.Layer(); // transformador, manetes, pin, dibuix en curs
+  const toolLayer = new Konva.Layer(); // cinta mètrica
+  stage.add(baseLayer, gridLayer, elLayer, hLayer, toolLayer);
 
   baseLayer.add(new Konva.Image({ image: img, x: 0, y: 0, width: W, height: H }));
 
@@ -80,6 +126,12 @@ export function createPlanView(
         ctx.strokeShape(shape);
       },
     }),
+  );
+
+  let snapOn = true;
+  const els = createElements(
+    { stage, elLayer, hLayer, snapOn: () => snapOn, newId },
+    { onSelect: hooks.onSelect, onCommit: hooks.onCommit, onDraw: hooks.onDraw },
   );
 
   // ---------- cinta mètrica ----------
@@ -111,8 +163,8 @@ export function createPlanView(
   toolLayer.add(line, dotA, dotB, label);
 
   let tool: Tool = 'pan';
-  let a: { x: number; y: number } | null = null;
-  let b: { x: number; y: number } | null = null;
+  let a: Pt | null = null;
+  let b: Pt | null = null;
 
   function redrawMeasure() {
     const s = stage.scaleX();
@@ -164,15 +216,20 @@ export function createPlanView(
   let minScale = 0.01;
   const maxScale = 40;
 
-  function zoomAt(screen: { x: number; y: number }, wanted: number) {
+  function scaleChanged(s: number) {
+    redrawMeasure();
+    els.onScaleChange();
+    hooks.onScale(s);
+  }
+
+  function zoomAt(screen: Pt, wanted: number) {
     const old = stage.scaleX();
     const next = Math.min(maxScale, Math.max(minScale, wanted));
     const wx = (screen.x - stage.x()) / old;
     const wy = (screen.y - stage.y()) / old;
     stage.scale({ x: next, y: next });
     stage.position({ x: screen.x - wx * next, y: screen.y - wy * next });
-    redrawMeasure();
-    hooks.onScale(next);
+    scaleChanged(next);
   }
 
   function fit() {
@@ -181,17 +238,16 @@ export function createPlanView(
     minScale = s * 0.5;
     stage.scale({ x: s, y: s });
     stage.position({ x: (stage.width() - W * s) / 2, y: (stage.height() - H * s) / 2 });
-    redrawMeasure();
-    hooks.onScale(s);
+    scaleChanged(s);
   }
 
   // ---------- gestos (eventos de punter del DOM: estàndard, independent de Konva) ----------
   // · un dit/ratolí arrossegant → desplaça (ho fa Konva amb draggable)
   // · dos dits → pessic: zoom + desplaçament
-  // · toc curt (sense moure's) → col·loca un punt de mesura
+  // · toc curt (sense moure's) → segons l'eina: seleccionar, triar punt, dibuixar, mesurar
   const TAP_SLOP = 8; // px: un dit sempre tremola una mica
   const TAP_MAX_MS = 700;
-  const pointers = new Map<number, { x: number; y: number }>();
+  const pointers = new Map<number, Pt>();
   let tapCand: { id: number; x: number; y: number; t: number } | null = null;
   let gesture: { cx: number; cy: number; d: number } | null = null;
 
@@ -199,14 +255,20 @@ export function createPlanView(
     const r = host.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   };
+  const toWorld = (sx: number, sy: number): Pt => {
+    const s = stage.scaleX();
+    return { x: (sx - stage.x()) / s, y: (sy - stage.y()) / s };
+  };
 
   host.addEventListener('pointerdown', (e) => {
     const p = local(e);
     pointers.set(e.pointerId, p);
     if (pointers.size === 1) {
-      // si el dit cau sobre un punt de mesura, és per arrossegar-lo, no per col·locar-ne un altre
+      // Si el dit cau sobre una manilla (cinta, vèrtex, ancoratge) és per arrossegar-la, no és un toc "al buit"
       const hit = stage.getIntersection(p);
-      tapCand = hit === dotA || hit === dotB ? null : { id: e.pointerId, x: p.x, y: p.y, t: performance.now() };
+      const onHandle = hit === dotA || hit === dotB || els.isHandle(hit);
+      els.pointerDownOn(hit);
+      tapCand = onHandle ? null : { id: e.pointerId, x: p.x, y: p.y, t: performance.now() };
     } else {
       tapCand = null;
       if (stage.isDragging()) stage.stopDrag();
@@ -255,16 +317,30 @@ export function createPlanView(
   );
 
   function onTap(sx: number, sy: number) {
-    if (tool !== 'measure') return;
-    const s = stage.scaleX();
-    const p = { x: (sx - stage.x()) / s, y: (sy - stage.y()) / s };
-    if (!a || b) {
-      a = p;
-      b = null;
-    } else {
-      b = p;
+    const p = toWorld(sx, sy);
+    switch (tool) {
+      case 'measure':
+        if (!a || b) {
+          a = p;
+          b = null;
+        } else {
+          b = p;
+        }
+        redrawMeasure();
+        break;
+      case 'pick': {
+        const q = els.snapPoint(p);
+        els.setPin(q);
+        hooks.onPick(q);
+        break;
+      }
+      case 'draw':
+        els.drawTap(p);
+        break;
+      default:
+        if (els.tapMid(p)) return;
+        els.select(els.hit(p));
     }
-    redrawMeasure();
   }
 
   stage.on('dragmove', () => hooks.onScale(stage.scaleX()));
@@ -284,21 +360,50 @@ export function createPlanView(
     setGrid(on) {
       gridLayer.visible(on);
     },
+    setSnap(on) {
+      snapOn = on;
+    },
     setTool(tl) {
       tool = tl;
-      if (tl === 'pan') {
+      if (tl !== 'measure') {
         a = b = null;
         redrawMeasure();
       }
-      host.style.cursor = tl === 'measure' ? 'crosshair' : 'grab';
+      if (tl === 'measure' || tl === 'pick') els.select(null);
+      if (tl !== 'pick') els.setPin(null);
+      host.style.cursor = tl === 'pan' ? 'grab' : 'crosshair';
     },
     destroy() {
       ro.disconnect();
       stage.destroy();
     },
+
+    setElements: els.setElements,
+    getElements: els.getElements,
+    addElements: els.addElements,
+    select: els.select,
+    get selectedId() {
+      return els.selectedId();
+    },
+    updateSelected: els.updateSelected,
+    deleteSelected: els.deleteSelected,
+    duplicateSelected: els.duplicateSelected,
+    deleteVertex: els.deleteActiveVertex,
+    setPin: els.setPin,
+    startDraw: els.startDraw,
+    extendSelected: els.extendSelected,
+    undoDrawPoint: els.undoDrawPoint,
+    finishDraw: els.finishDraw,
+    cancelDraw: els.cancelDraw,
+
+    centerWorld() {
+      return toWorld(stage.width() / 2, stage.height() / 2);
+    },
+    size: { w: W, h: H },
     worldToScreen(x, y) {
       return { x: stage.x() + x * stage.scaleX(), y: stage.y() + y * stage.scaleX() };
     },
+    anchorPos: els.anchorPos,
     get scale() {
       return stage.scaleX();
     },

@@ -19,16 +19,29 @@ export interface BaseMap {
   convergenceDeg: number;
 }
 
-/** Element del plànol. Coordenades en metres des de l'angle superior esquerre de la imatge. */
+export type ElementKind = 'rect' | 'circle' | 'line' | 'area';
+
+/**
+ * Element del plànol. Tot en metres reals, des de l'angle superior esquerre de la imatge
+ * (x cap a la dreta, y cap avall). Rectangles i cercles es posicionen pel CENTRE.
+ */
 export interface PlanElement {
   id: string;
-  kind: string;
+  /** id del catàleg ('carpa', 'escenari'…) o 'custom' */
+  item: string;
+  kind: ElementKind;
+  /** centre; no s'usa a línies i àrees */
   x: number;
   y: number;
+  /** mida: rectangle ample × fons; cercle w = h = diàmetre; no s'usa a línies i àrees */
   w: number;
   h: number;
+  /** graus en sentit horari */
   rot: number;
+  /** línies i àrees: [x1, y1, x2, y2, …] */
+  points?: number[];
   label: string;
+  color?: string;
 }
 
 export interface Project {
