@@ -1,0 +1,156 @@
+import { useEffect, useState } from 'preact/hooks';
+
+const ca = {
+  appName: 'Plànol Festival',
+  newPlan: 'Nou plànol',
+  myPlans: 'Els meus plànols',
+  empty: 'Encara no tens cap plànol. Crea’n un i captura el lloc on faràs el festival.',
+  delete: 'Esborra',
+  deleteAsk: 'Vols esborrar «{name}»? No es pot desfer.',
+  cancel: 'Cancel·la',
+  back: 'Enrere',
+  plans: 'Plànols',
+  searchPlaceholder: 'Cerca un parc, plaça o adreça…',
+  search: 'Cerca',
+  noResults: 'Cap resultat. Prova amb un altre nom o afegeix la població.',
+  searchError: 'No s’ha pogut cercar. Hi ha connexió?',
+  osmCredit: 'Dades de cerca © col·laboradors d’OpenStreetMap',
+  myLocation: 'On sóc',
+  gpsError: 'No puc obtenir la ubicació. Comprova que el GPS i el permís d’ubicació estan activats.',
+  layerOrto: 'Ortofoto',
+  layerTopo: 'Mapa',
+  planName: 'Nom del plànol',
+  capture: 'Captura el plànol',
+  capturing: 'Descarregant la imatge…',
+  frameHint: 'Mou i amplia el mapa fins que el marc abraci tot l’espai.',
+  reduced: 'Resolució reduïda (zona gran)',
+  tooBig: 'Massa gran: apropa el mapa (màx. 2 km)',
+  offline: 'Cal connexió per capturar. Un cop capturat, el plànol funciona sense connexió.',
+  captureError: 'No s’ha pogut capturar: {msg}',
+  untitled: 'Plànol sense nom',
+  measure: 'Mesurar',
+  grid: 'Quadrícula',
+  info: 'Detalls',
+  fit: 'Ajusta',
+  measureHint: 'Toca dos punts per mesurar. Arrossega’ls per ajustar.',
+  loading: 'Carregant…',
+  notFound: 'No s’ha trobat aquest plànol.',
+  surface: 'Superfície',
+  resolution: 'Resolució',
+  source: 'Font',
+  capturedOn: 'Capturat',
+  crs: 'Sistema',
+  gridNorth: 'Desviació del nord',
+  close: 'Tanca',
+  cmPerPx: '{n} cm per píxel',
+} as const;
+
+const es: Record<keyof typeof ca, string> = {
+  appName: 'Plano Festival',
+  newPlan: 'Nuevo plano',
+  myPlans: 'Mis planos',
+  empty: 'Todavía no tienes ningún plano. Crea uno y captura el sitio donde harás el festival.',
+  delete: 'Borrar',
+  deleteAsk: '¿Quieres borrar «{name}»? No se puede deshacer.',
+  cancel: 'Cancelar',
+  back: 'Atrás',
+  plans: 'Planos',
+  searchPlaceholder: 'Busca un parque, plaza o dirección…',
+  search: 'Buscar',
+  noResults: 'Sin resultados. Prueba con otro nombre o añade la población.',
+  searchError: 'No se ha podido buscar. ¿Hay conexión?',
+  osmCredit: 'Datos de búsqueda © colaboradores de OpenStreetMap',
+  myLocation: 'Dónde estoy',
+  gpsError: 'No puedo obtener la ubicación. Comprueba que el GPS y el permiso de ubicación están activados.',
+  layerOrto: 'Ortofoto',
+  layerTopo: 'Mapa',
+  planName: 'Nombre del plano',
+  capture: 'Captura el plano',
+  capturing: 'Descargando la imagen…',
+  frameHint: 'Mueve y amplía el mapa hasta que el marco abarque todo el espacio.',
+  reduced: 'Resolución reducida (zona grande)',
+  tooBig: 'Demasiado grande: acerca el mapa (máx. 2 km)',
+  offline: 'Hace falta conexión para capturar. Una vez capturado, el plano funciona sin conexión.',
+  captureError: 'No se ha podido capturar: {msg}',
+  untitled: 'Plano sin nombre',
+  measure: 'Medir',
+  grid: 'Cuadrícula',
+  info: 'Detalles',
+  fit: 'Ajustar',
+  measureHint: 'Toca dos puntos para medir. Arrástralos para ajustar.',
+  loading: 'Cargando…',
+  notFound: 'No se ha encontrado este plano.',
+  surface: 'Superficie',
+  resolution: 'Resolución',
+  source: 'Fuente',
+  capturedOn: 'Capturado',
+  crs: 'Sistema',
+  gridNorth: 'Desviación del norte',
+  close: 'Cerrar',
+  cmPerPx: '{n} cm por píxel',
+};
+
+export type Lang = 'ca' | 'es';
+export type Key = keyof typeof ca;
+const dicts: Record<Lang, Record<Key, string>> = { ca, es };
+
+function loadLang(): Lang {
+  try {
+    const v = localStorage.getItem('lang');
+    if (v === 'ca' || v === 'es') return v;
+  } catch {
+    /* sense localStorage */
+  }
+  return 'ca';
+}
+
+let lang: Lang = loadLang();
+const listeners = new Set<() => void>();
+
+export function setLang(l: Lang) {
+  lang = l;
+  try {
+    localStorage.setItem('lang', l);
+  } catch {
+    /* ignora */
+  }
+  document.documentElement.lang = l;
+  listeners.forEach((f) => f());
+}
+
+export function translate(key: Key, vars?: Record<string, string | number>): string {
+  let s = dicts[lang][key];
+  if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v));
+  return s;
+}
+
+/** Format de nombre segons l'idioma (coma decimal). */
+export function fmt(n: number, digits = 1): string {
+  return n.toLocaleString(lang === 'ca' ? 'ca-ES' : 'es-ES', { maximumFractionDigits: digits });
+}
+
+/** Longitud llegible: metres fins a 1 km, després km. */
+export function fmtLen(m: number): string {
+  return m < 1000 ? `${fmt(m, 0)} m` : `${fmt(m / 1000, 1)} km`;
+}
+
+export function fmtDate(ts: number): string {
+  return new Date(ts).toLocaleDateString(lang === 'ca' ? 'ca-ES' : 'es-ES', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+/** Hook: re-renderitza el component quan canvia l'idioma. */
+export function useT() {
+  const [, force] = useState(0);
+  useEffect(() => {
+    const f = () => force((x) => x + 1);
+    listeners.add(f);
+    return () => void listeners.delete(f);
+  }, []);
+  return { t: translate, lang, setLang };
+}
+
+document.documentElement.lang = lang;

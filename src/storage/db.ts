@@ -1,0 +1,144 @@
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import type { BBox } from '../geo/crs';
+import { gridConvergenceDeg, utmToLonLat } from '../geo/crs';
+import type { CapturePlan } from '../geo/capture';
+import { ATTRIBUTION, ORTO_LAYER } from '../geo/capture';
+
+/** Imatge de fons georeferenciada. 1 píxel = pxSize metres exactes. */
+export interface BaseMap {
+  crs: 'EPSG:25831';
+  bbox: BBox;
+  pxSize: number;
+  w: number;
+  h: number;
+  source: string;
+  layer: string;
+  attribution: string;
+  capturedAt: number;
+  /** angle entre nord de la imatge (amunt) i nord geogràfic, en graus */
+  convergenceDeg: number;
+}
+
+/** Element del plànol. Coordenades en metres des de l'angle superior esquerre de la imatge. */
+export interface PlanElement {
+  id: string;
+  kind: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rot: number;
+  label: string;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+  place?: { label: string; lon: number; lat: number };
+  base: BaseMap;
+  elements: PlanElement[];
+  /** miniatura JPEG (data URL) per a la llista */
+  thumb?: string;
+}
+
+interface Schema extends DBSchema {
+  projects: { key: string; value: Project };
+  images: { key: string; value: Blob };
+}
+
+let dbp: Promise<IDBPDatabase<Schema>> | null = null;
+function db() {
+  dbp ??= openDB<Schema>('planol-festival', 1, {
+    upgrade(d) {
+      d.createObjectStore('projects', { keyPath: 'id' });
+      d.createObjectStore('images');
+    },
+  });
+  return dbp;
+}
+
+export const newId = () =>
+  (crypto.randomUUID?.() ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`);
+
+export async function listProjects(): Promise<Project[]> {
+  const all = await (await db()).getAll('projects');
+  return all.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export async function getProject(id: string): Promise<Project | undefined> {
+  const p = await (await db()).get('projects', id);
+  if (p) p.elements ??= [];
+  return p;
+}
+
+export async function getBaseImage(id: string): Promise<Blob | undefined> {
+  return (await db()).get('images', id);
+}
+
+export async function saveProject(p: Project): Promise<void> {
+  p.updatedAt = Date.now();
+  await (await db()).put('projects', p);
+}
+
+export async function deleteProject(id: string): Promise<void> {
+  const d = await db();
+  const tx = d.transaction(['projects', 'images'], 'readwrite');
+  await Promise.all([tx.objectStore('projects').delete(id), tx.objectStore('images').delete(id), tx.done]);
+}
+
+export interface NewProjectInput {
+  name: string;
+  plan: CapturePlan;
+  image: Blob;
+  place?: { label: string; lon: number; lat: number };
+}
+
+export async function createProject(input: NewProjectInput): Promise<Project> {
+  const { plan } = input;
+  const cE = (plan.bbox.minE + plan.bbox.maxE) / 2;
+  const cN = (plan.bbox.minN + plan.bbox.maxN) / 2;
+  const [lon, lat] = utmToLonLat(cE, cN);
+  const now = Date.now();
+  const project: Project = {
+    id: newId(),
+    name: input.name,
+    createdAt: now,
+    updatedAt: now,
+    place: input.place,
+    base: {
+      crs: 'EPSG:25831',
+      bbox: plan.bbox,
+      pxSize: plan.pxSize,
+      w: plan.w,
+      h: plan.h,
+      source: 'ICGC · Ortofoto Territorial',
+      layer: ORTO_LAYER,
+      attribution: ATTRIBUTION,
+      capturedAt: now,
+      convergenceDeg: gridConvergenceDeg(lon, lat),
+    },
+    elements: [],
+    thumb: await makeThumb(input.image),
+  };
+  const d = await db();
+  const tx = d.transaction(['projects', 'images'], 'readwrite');
+  await Promise.all([tx.objectStore('projects').put(project), tx.objectStore('images').put(input.image, project.id), tx.done]);
+  return project;
+}
+
+async function makeThumb(blob: Blob): Promise<string | undefined> {
+  try {
+    const bmp = await createImageBitmap(blob);
+    const k = 360 / Math.max(bmp.width, bmp.height);
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * k);
+    c.height = Math.round(bmp.height * k);
+    c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close();
+    return c.toDataURL('image/jpeg', 0.7);
+  } catch {
+    return undefined;
+  }
+}
