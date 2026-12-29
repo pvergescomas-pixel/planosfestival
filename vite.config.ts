@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { defineConfig, type Plugin } from 'vite';
-import preact from '@preact/preset-vite';
 import { CSP } from './src/csp';
 import { renderSw } from './src/swBuild';
 
@@ -45,6 +44,6 @@ const offline = (): Plugin => ({
 // base './' perquè funcioni a GitHub Pages (https://usuari.github.io/repo/) sense configurar res més.
 export default defineConfig({
   base: './',
-  plugins: [preact(), csp(), offline()],
+  plugins: [csp(), offline()],
   test: { environment: 'node', include: ['src/**/*.test.ts'] },
 });
