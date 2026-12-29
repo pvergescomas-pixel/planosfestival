@@ -7,6 +7,7 @@ import { polygonArea, polylineLength } from './geometry';
 import { qualityOf } from '../geo/locate';
 import { buildLegend } from '../export/legend';
 import type { AlignOp } from './arrange';
+import { DEFAULT_ROW, MAX_NEW_ELEMENTS, MAX_PER_ROW, MAX_ROWS, clampInt, rowCopyCount, rowSteps, type RowOpts } from './row';
 
 // ------------------------------------------------------------------ afegir: "Què hi poses?"
 
@@ -284,37 +285,39 @@ export function DrawBar({
 
 // ------------------------------------------------------------------ barra de l'element seleccionat
 
-const num2 = (v: number) => fmt(v, 2);
-
 function NumField({
   label,
   value,
   unit,
   testid,
   onCommit,
+  digits = 2,
 }: {
   label: string;
   value: number;
   unit: string;
   testid: string;
   onCommit: (v: number) => void;
+  /** decimals que es mostren (0 per a quantitats senceres) */
+  digits?: number;
 }) {
-  const [txt, setTxt] = useState(num2(value));
+  const show = (v: number) => fmt(v, digits);
+  const [txt, setTxt] = useState(show(value));
   const focused = useRef(false);
   useEffect(() => {
-    if (!focused.current) setTxt(num2(value));
+    if (!focused.current) setTxt(show(value));
   }, [value]);
   const commit = () => {
     const v = parseFloat(txt.replace(',', '.'));
     if (Number.isFinite(v)) onCommit(v);
-    else setTxt(num2(value));
+    else setTxt(show(value));
   };
   return (
     <label class="field">
       <span>{label}</span>
       <input
         data-testid={testid}
-        inputMode="decimal"
+        inputMode={digits === 0 ? 'numeric' : 'decimal'}
         value={txt}
         onFocus={() => (focused.current = true)}
         onInput={(e) => setTxt((e.target as HTMLInputElement).value)}
@@ -340,10 +343,12 @@ export function ContextBar({
   onExtend,
   groupN = 0,
   onSelectGroup,
+  onRow,
 }: {
   el: PlanElement;
   groupN?: number;
   onSelectGroup?: () => void;
+  onRow?: () => void;
   activeVertex: number | null;
   onPatch: (p: Partial<Pick<PlanElement, 'w' | 'h' | 'rot' | 'label'>>) => void;
   onDuplicate: () => void;
@@ -420,6 +425,11 @@ export function ContextBar({
         <button class="btn" onClick={onDuplicate} data-testid="btn-dup">
           ⧉ {t('duplicate')}
         </button>
+        {onRow && (
+          <button class="btn" onClick={onRow} data-testid="btn-row">
+            <RowIcon /> {t('row')}
+          </button>
+        )}
         <button class="btn danger" onClick={onDelete} data-testid="btn-del">
           🗑 {t('delete')}
         </button>
@@ -481,10 +491,12 @@ export function MultiBar({
   onGroup,
   onUngroup,
   onDuplicate,
+  onRow,
   onDelete,
   onClose,
 }: {
   els: PlanElement[];
+  onRow?: () => void;
   onAll: () => void;
   onSame: () => void;
   onArrange: (op: AlignOp | 'hdist' | 'vdist') => void;
@@ -531,6 +543,11 @@ export function MultiBar({
         <button class="btn" onClick={onDuplicate} data-testid="m-dup">
           ⧉ {t('duplicate')}
         </button>
+        {onRow && (
+          <button class="btn" onClick={onRow} data-testid="m-row">
+            <RowIcon /> {t('row')}
+          </button>
+        )}
         <button class="btn danger" onClick={onDelete} data-testid="m-del">
           🗑 {t('delete')}
         </button>
@@ -554,6 +571,119 @@ export function MultiBar({
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ duplicar en fila
+
+/** Tres peces en fila amb una fletxa; dibuixada a mà per no dependre dels símbols del dispositiu. */
+function RowIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" class="ico" style={{ verticalAlign: '-5px' }}>
+      <rect x="2" y="8" width="5" height="8" rx="1" fill="currentColor" />
+      <rect x="9.5" y="8" width="5" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2.2 1.6" />
+      <rect x="17" y="8" width="5" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2.2 1.6" />
+    </svg>
+  );
+}
+
+/** Opcions que es recorden mentre l'app està oberta: sovint se'n fan diverses de seguides (files de cadires). */
+let lastRow: RowOpts = { ...DEFAULT_ROW };
+
+const DIRS: { angle: number; arrow: string; label: 'rowDirRight' | 'rowDirDown' | 'rowDirLeft' | 'rowDirUp'; id: string }[] = [
+  { angle: 0, arrow: '→', label: 'rowDirRight', id: 'r' },
+  { angle: 90, arrow: '↓', label: 'rowDirDown', id: 'd' },
+  { angle: 180, arrow: '←', label: 'rowDirLeft', id: 'l' },
+  { angle: 270, arrow: '↑', label: 'rowDirUp', id: 'u' },
+];
+const normAngle = (a: number) => ((Math.round(a * 10) / 10) % 360 + 360) % 360;
+
+export function RowBar({
+  els,
+  onPreview,
+  onApply,
+  onClose,
+}: {
+  /** el que es copia: l'element o la selecció, tal com és ara (si es mou, l'esbós el segueix) */
+  els: PlanElement[];
+  onPreview: (o: RowOpts | null) => void;
+  onApply: (o: RowOpts, groupAll: boolean) => void;
+  onClose: () => void;
+}) {
+  const { t } = useT();
+  const [o, setO] = useState<RowOpts>(lastRow);
+  const hasGroup = els.some((e) => e.group);
+  const [groupAll, setGroupAll] = useState(true);
+  const set = (p: Partial<RowOpts>) =>
+    setO((cur) => {
+      const n = { ...cur, ...p };
+      lastRow = n;
+      return n;
+    });
+
+  const total = rowCopyCount(els.length, o);
+  const tooMany = total > MAX_NEW_ELEMENTS;
+  const ok = total > 0 && !tooMany;
+  const steps = rowSteps(els, o);
+  const stepTxt = o.rows > 1 ? `${fmt(steps.along, 2)} × ${fmt(steps.across, 2)} m` : `${fmt(steps.along, 2)} m`;
+  // si és un sol objecte girat, la fila pot seguir el seu gir (una carpa torçada, una fila de cadires en diagonal)
+  const own = els.length === 1 && (els[0].kind === 'rect' || els[0].kind === 'circle') ? els[0] : null;
+
+  // l'esbós es redibuixa amb cada canvi i també si l'element se sap que s'ha mogut
+  const key = JSON.stringify(els.map((e) => [e.id, e.x, e.y, e.w, e.h, e.rot, e.points]));
+  useEffect(() => {
+    onPreview(o);
+  }, [o, key]);
+  useEffect(() => () => onPreview(null), []);
+
+  return (
+    <div class="floatbar rowbar" role="dialog" aria-label={t('rowTitle')} data-testid="rowbar">
+      <p class="mhead">
+        <b>{t('rowTitle')}</b>
+        <span class="sub1" data-testid="row-step">
+          {' · '}
+          {t('rowStep', { n: stepTxt })}
+        </span>
+      </p>
+      <div class="row wrap">
+        <NumField label={t('rowPerRow')} value={o.perRow} unit="" digits={0} testid="row-per" onCommit={(v) => set({ perRow: clampInt(v, 1, MAX_PER_ROW) })} />
+        <NumField label={t('rowRows')} value={o.rows} unit="" digits={0} testid="row-rows" onCommit={(v) => set({ rows: clampInt(v, 1, MAX_ROWS) })} />
+        <NumField label={t('rowGap')} value={o.gap} unit="m" testid="row-gap" onCommit={(v) => set({ gap: Math.max(0, Math.min(1000, v)) })} />
+        {o.rows > 1 && <NumField label={t('rowRowGap')} value={o.rowGap} unit="m" testid="row-rowgap" onCommit={(v) => set({ rowGap: Math.max(0, Math.min(1000, v)) })} />}
+        <div class="dirs" role="group" aria-label={t('rowDir')}>
+          {DIRS.map((d) => (
+            <button key={d.id} class={`btn ico${normAngle(o.angle) === d.angle ? ' on' : ''}`} onClick={() => set({ angle: d.angle })} title={t(d.label)} aria-label={t(d.label)} aria-pressed={normAngle(o.angle) === d.angle} data-testid={`row-dir-${d.id}`}>
+              {d.arrow}
+            </button>
+          ))}
+        </div>
+        <NumField label={t('rowDir')} value={normAngle(o.angle)} unit="°" digits={1} testid="row-angle" onCommit={(v) => Number.isFinite(v) && set({ angle: normAngle(v) })} />
+        {own && own.rot !== 0 && (
+          <button class="btn" onClick={() => set({ angle: normAngle(own.rot) })} data-testid="row-dir-own">
+            ∠ {t('rowDirEl')}
+          </button>
+        )}
+      </div>
+      <div class="row wrap rowfoot">
+        {!hasGroup && (
+          <label class="check">
+            <input type="checkbox" checked={groupAll} onChange={(e) => setGroupAll((e.target as HTMLInputElement).checked)} data-testid="row-group" /> {t('rowGroup')}
+          </label>
+        )}
+        <span class="grow" />
+        {!ok && (
+          <span class="sub1 warn" data-testid="row-warn">
+            {tooMany ? t('rowTooMany', { n: MAX_NEW_ELEMENTS }) : t('rowNone')}
+          </span>
+        )}
+        <button class="btn" onClick={onClose} data-testid="row-cancel">
+          {t('cancel')}
+        </button>
+        <button class="btn primary" disabled={!ok} onClick={() => ok && onApply(o, groupAll && !hasGroup)} data-testid="row-make">
+          {total === 1 ? t('rowMake1') : t('rowMake', { n: ok ? total : '…' })}
+        </button>
+      </div>
     </div>
   );
 }

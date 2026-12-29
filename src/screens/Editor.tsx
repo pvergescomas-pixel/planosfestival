@@ -8,7 +8,7 @@ import { createKeepAwake, type KeepAwake } from '../geo/wakelock';
 import { loadRecents, pushRecent } from '../recents';
 import { clearDraft, readDraft, writeDraft } from '../storage/draft';
 import { minPoints, type Pt } from '../editor/geometry';
-import { AddSheet, CalibBar, ContextBar, DrawBar, GpsChip, MultiBar, PickBar, SummaryPanel, type GpsState } from '../editor/ui';
+import { AddSheet, CalibBar, ContextBar, DrawBar, GpsChip, MultiBar, PickBar, RowBar, SummaryPanel, type GpsState } from '../editor/ui';
 import { ExportDialog } from '../editor/ExportDialog';
 
 type Mode = 'idle' | 'pick' | 'sheet' | 'draw' | 'calib';
@@ -28,6 +28,9 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
   const [info, setInfo] = useState(false);
   const [summary, setSummary] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [rowing, setRowing] = useState(false);
+  const rowingRef = useRef(false);
+  rowingRef.current = rowing;
   const exportingRef = useRef(false);
   exportingRef.current = exporting;
   const [scale, setScale] = useState(1);
@@ -193,10 +196,26 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
+  function openRow() {
+    setRowing(true);
+    viewRef.current?.revealSelection(210); // el panell és alt: que no tapi l'element que es copia
+  }
+
+  // el panell «en fila» és de la selecció que hi havia en obrir-lo: si canvia o desapareix, es tanca
+  const selKey = sel ? sel.el.id : multi.map((e) => e.id).join(',');
+  useEffect(() => setRowing(false), [selKey]);
+
   // dreceres de teclat (útils amb teclat extern i en desenvolupament)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
+      // Esc des d'un camp de text tanca la fulla d'afegir o el panell «en fila» (el cursor hi és, no es pot esperar que se'n surti)
+      if (e.key === 'Escape' && tag === 'INPUT' && !exportingRef.current && (modeRef.current === 'sheet' || rowingRef.current)) {
+        e.preventDefault();
+        if (modeRef.current === 'sheet') endAdd();
+        else setRowing(false);
+        return;
+      }
       if (tag === 'INPUT' || tag === 'TEXTAREA' || exportingRef.current) return;
       const k = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && k === 'a' && modeRef.current === 'idle') {
@@ -547,12 +566,12 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
         )}
 
         {/* afegir */}
-        {base && mode === 'idle' && tool === 'pan' && !summary && !info && (
+        {base && mode === 'idle' && tool === 'pan' && !summary && !info && !rowing && (
           <button class={`fab${sel || multi.length > 1 ? ' up' : ''}`} onClick={startAdd} data-testid="fab-add">
             ＋ {t('add')}
           </button>
         )}
-        {base && mode === 'idle' && tool === 'pan' && !summary && !info && track === 'on' && fix && outside === 0 && (
+        {base && mode === 'idle' && tool === 'pan' && !summary && !info && !rowing && track === 'on' && fix && outside === 0 && (
           <button class={`fab here${sel || multi.length > 1 ? ' up' : ''}`} onClick={addHere} data-testid="fab-here">
             📍 {t('addHere')}
           </button>
@@ -561,7 +580,19 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
         {mode === 'pick' && <PickBar msg={msg} busy={gpsBusy} onGps={pickGps} onCenter={() => pickAt(viewRef.current!.centerWorld())} onCancel={endAdd} />}
         {mode === 'sheet' && <AddSheet onChoose={choose} onCancel={() => changeMode('pick')} recent={recentIds.map((i) => CATALOG_BY_ID[i]).filter(Boolean)} />}
         {mode === 'draw' && draw && <DrawBar st={draw} msg={msg} onUndo={undoDrawPoint} onDone={doneDraw} onCancel={cancelDraw} />}
-        {mode === 'idle' && sel && (
+        {mode === 'idle' && rowing && (sel || multi.length > 1) && (
+          <RowBar
+            els={sel ? [sel.el] : multi}
+            onPreview={(o) => viewRef.current?.previewRow(o)}
+            onApply={(o, g) => {
+              viewRef.current?.applyRow(o, g);
+              setRowing(false);
+              viewRef.current?.revealSelection(150); // que es vegi tot el que s'ha creat, no amagat sota la barra
+            }}
+            onClose={() => setRowing(false)}
+          />
+        )}
+        {mode === 'idle' && !rowing && sel && (
           <ContextBar
             el={sel.el}
             activeVertex={sel.activeV}
@@ -573,9 +604,10 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
             onExtend={extend}
             groupN={sel.el.group ? elems.filter((e) => e.group === sel.el.group).length : 0}
             onSelectGroup={() => viewRef.current?.selectGroupOf(sel.el.id)}
+            onRow={openRow}
           />
         )}
-        {mode === 'idle' && !sel && multi.length > 1 && (
+        {mode === 'idle' && !rowing && !sel && multi.length > 1 && (
           <MultiBar
             els={multi}
             onAll={() => viewRef.current?.selectAll()}
@@ -584,6 +616,7 @@ export function Editor({ id, onBack }: { id: string; onBack: () => void }) {
             onGroup={() => viewRef.current?.groupSelected()}
             onUngroup={() => viewRef.current?.ungroupSelected()}
             onDuplicate={() => viewRef.current?.duplicateSelected()}
+            onRow={openRow}
             onDelete={() => viewRef.current?.deleteSelected()}
             onClose={() => viewRef.current?.select(null)}
           />

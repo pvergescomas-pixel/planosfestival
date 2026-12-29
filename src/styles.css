@@ -296,3 +296,18 @@ button { cursor: pointer; }
 .multibar .btn.ico { min-width: 48px; padding: 0; display: grid; place-items: center; }
 .multibar .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 4px; }
 .bar .btn .ico { vertical-align: -4px; }
+
+/* ---------- duplicar en fila ---------- */
+.rowbar .mhead { margin: 0 0 8px; }
+.rowbar .sub1 { color: var(--muted); font-size: 13px; font-weight: 400; }
+.rowbar .field { width: 92px; }
+.rowbar .field input { width: 100%; padding-right: 26px; }
+.rowbar .dirs { display: flex; gap: 6px; align-items: flex-end; }
+.rowbar .btn.ico { min-width: 48px; padding: 0; display: grid; place-items: center; font-size: 22px; line-height: 1; }
+.rowbar .rowfoot { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); align-items: center; }
+.rowbar .grow { flex: 1; }
+.rowbar .check { display: flex; align-items: center; gap: 8px; font-size: 15px; min-height: 46px; }
+.rowbar .check input { width: 22px; height: 22px; accent-color: var(--accent); }
+.rowbar .warn { color: var(--danger); }
+.rowbar .row.wrap { align-items: flex-end; }
+@media (max-width: 700px) { .rowbar .sub1 { display: block; } }

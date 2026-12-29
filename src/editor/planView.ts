@@ -4,7 +4,8 @@ import { distance } from '../geo/crs';
 import { fmt } from '../i18n';
 import { createElements, type DrawState } from './elements';
 import type { Pt } from './geometry';
-import type { AlignOp } from './arrange';
+import { bboxOf, unionBox, type AlignOp, type Box } from './arrange';
+import type { RowOpts } from './row';
 
 export type { DrawState } from './elements';
 
@@ -57,6 +58,10 @@ export interface PlanView {
   updateSelected(patch: Partial<Pick<PlanElement, 'w' | 'h' | 'rot' | 'label' | 'color'>>): void;
   deleteSelected(): void;
   duplicateSelected(): void;
+  previewRow(o: RowOpts | null): number;
+  /** esbossos de la fila que hi ha dibuixats (per a proves) */
+  ghostCount(): number;
+  applyRow(o: RowOpts, groupAll: boolean): number;
   deleteVertex(): boolean;
   setPin(p: Pt | null): void;
 
@@ -87,6 +92,11 @@ export interface PlanView {
   finishDraw(): boolean;
   cancelDraw(): void;
 
+  /**
+   * Fa que la selecció es vegi sencera per sobre d'una barra inferior (px): la desplaça i, si no hi cap, allunya el zoom.
+   * Si ja es veu, no toca res; mai apropa. @returns true si ha mogut la vista
+   */
+  revealSelection(insetBottom?: number): boolean;
   /** centre de la zona visible, en metres del plànol */
   centerWorld(): Pt;
   /** mida del plànol en metres */
@@ -497,6 +507,9 @@ export function createPlanView(
     updateSelected: els.updateSelected,
     deleteSelected: els.deleteSelected,
     duplicateSelected: els.duplicateSelected,
+    previewRow: els.previewRow,
+    ghostCount: els.ghostCount,
+    applyRow: els.applyRow,
     deleteVertex: els.deleteActiveVertex,
     setPin: els.setPin,
     setPosition(p, accuracyM = 0) {
@@ -509,6 +522,25 @@ export function createPlanView(
         placeDot();
       }
       posLayer.batchDraw();
+    },
+    revealSelection(insetBottom = 0) {
+      const ids = new Set(els.selectedIds());
+      const sel = els.getElements().filter((e) => ids.has(e.id));
+      if (!sel.length) return false;
+      const box: Box = sel.map(bboxOf).reduce(unionBox);
+      const pad = 24;
+      const w = stage.width();
+      const h = stage.height() - Math.max(0, insetBottom);
+      const cur = stage.scaleX();
+      const tl = { x: stage.x() + box.x0 * cur, y: stage.y() + box.y0 * cur };
+      const br = { x: stage.x() + box.x1 * cur, y: stage.y() + box.y1 * cur };
+      if (tl.x >= pad / 2 && tl.y >= pad / 2 && br.x <= w - pad / 2 && br.y <= h - pad / 2) return false;
+      const fitScale = Math.min((w - 2 * pad) / Math.max(box.x1 - box.x0, 0.01), (h - 2 * pad) / Math.max(box.y1 - box.y0, 0.01));
+      const next = Math.max(minScale, Math.min(cur, fitScale));
+      stage.scale({ x: next, y: next });
+      stage.position({ x: w / 2 - ((box.x0 + box.x1) / 2) * next, y: h / 2 - ((box.y0 + box.y1) / 2) * next });
+      scaleChanged(next);
+      return true;
     },
     centerOn(p) {
       const s = stage.scaleX();

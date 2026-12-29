@@ -3,6 +3,16 @@
 App per a tauleta (PWA, sense servidor) per fer el plànol d'un espai de festival: cerques el lloc,
 captures l'ortofoto **a escala real** i hi col·loques elements amb les seves mides.
 
+## Com s'utilitza
+Adreça: **https://pvergescomas-pixel.github.io/planosfestival/**
+- **Tauleta Android**: obre l'adreça amb **Chrome** amb Wi-Fi, i al menú ⋮ tria **Instal·la l'aplicació** (o *Afegeix a la pantalla d'inici*).
+  Tanca-la i torna-la a obrir un cop amb Wi-Fi perquè es descarregui tot; després funciona **sense connexió** (només cal internet per capturar un lloc nou).
+  El GPS demana permís la primera vegada.
+- **Ordinador**: obre la mateixa adreça amb Chrome o Edge. Es pot fer servir en una pestanya o instal·lar-la (icona d'instal·lar a la barra d'adreces).
+  Amb ratolí: roda per al zoom, Maj + clic per afegir a la selecció, Ctrl + A, Ctrl + Z, Supr i Esc.
+- **Els plànols es guarden al navegador de cada dispositiu** (no hi ha núvol ni comptes): els de la tauleta no surten a l'ordinador, i esborrar les dades del navegador els perd.
+  Per passar-los o guardar-los, **exporta'ls** a PDF/PNG.
+
 ## Estat (Fases 1 a 4 fetes; la 5 en curs)
 **Fase 1 — captura a escala**
 - Cerca de lloc (Nominatim) i botó **On sóc** (GPS).
@@ -44,8 +54,12 @@ captures l'ortofoto **a escala real** i hi col·loques elements amb les seves mi
 - **Ordena**: alinea (esquerra, centre, dreta, dalt, mig, baix) i reparteix amb buits iguals (≥ 3 peces). Un grup compta com una sola peça.
 - **Grups**: Agrupa / Desagrupa. Tocar un membre selecciona tot el grup; tocar-lo un altre cop l'aïlla per editar-lo sol (sense treure'l del grup).
   Duplicar un grup en crea un de nou. Cada acció és un sol pas de «Desfés».
+- **En fila**: repeteix un element (o una selecció) en **fila o graella**: quants per fila, quantes files, separació entre vores
+  i direcció (→ ↓ ← ↑, un angle lliure o «com l'element» si està girat). Mentre es tria, les còpies es veuen en taronja sobre el plànol
+  i el pas entre centres es calcula sol; es crea amb un sol pas de «Desfés», queda tot seleccionat (i, si es vol, agrupat) i la vista
+  es mou perquè es vegi sencer. Màxim 400 elements nous per vegada.
 
-**Encara no**: brúixola, símbols propis en lloc d'emojis, capes, mesurar des de la teva posició.
+**Encara no**: brúixola, símbols propis en lloc d'emojis, capes, mesurar des de la teva posició, exportar/importar un plànol com a fitxer.
 
 ## Comandes
     npm install

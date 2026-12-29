@@ -14,6 +14,7 @@ import {
   type Pt,
 } from './geometry';
 import { alignDeltas, distributeDeltas, groupMates, intersectsBox, type AlignOp, type Box } from './arrange';
+import { buildRow, rowOffsets, rowOk, type RowOpts } from './row';
 
 const ACCENT = '#e8590c'; // eines de mesura / dibuix
 const SEL = '#1c7ed6'; // selecció
@@ -1007,6 +1008,66 @@ export function createElements(ctx: ElementsCtx, hooks: ElementsHooks) {
     addElements([copy]);
   }
 
+  // ---------------------------------------------------------------- duplicar en fila
+  /** Esbós de les còpies d'una fila: es veu al plànol mentre es trien les opcions i s'esborra en tancar. */
+  const ghosts = new Konva.Group({ listening: false });
+  hLayer.add(ghosts);
+
+  /** Dibuixa (o amb `null` esborra) l'esbós de la fila de la selecció. @returns quants elements nous hi ha */
+  function previewRow(o: RowOpts | null): number {
+    ghosts.destroyChildren();
+    const src = o ? selectedIds().map((id) => readData(recs.get(id)!)) : [];
+    if (!o || !src.length || !rowOk(src.length, o)) {
+      hLayer.batchDraw();
+      return 0;
+    }
+    const look = { stroke: ACCENT, strokeWidth: 2, dash: [6, 4], strokeScaleEnabled: false, listening: false };
+    const fill = rgba(ACCENT, 0.14);
+    const offs = rowOffsets(src, o);
+    for (const off of offs) {
+      for (const e of src) {
+        if (e.kind === 'rect') {
+          ghosts.add(new Konva.Rect({ ...look, fill, x: e.x + off.dx, y: e.y + off.dy, width: e.w, height: e.h, offsetX: e.w / 2, offsetY: e.h / 2, rotation: e.rot }));
+        } else if (e.kind === 'circle') {
+          ghosts.add(new Konva.Ellipse({ ...look, fill, x: e.x + off.dx, y: e.y + off.dy, radiusX: e.w / 2, radiusY: e.h / 2, rotation: e.rot }));
+        } else {
+          const pts = (e.points ?? []).map((v, i) => v + (i % 2 === 0 ? off.dx : off.dy));
+          ghosts.add(new Konva.Line({ ...look, points: pts, closed: e.kind === 'area', fill: e.kind === 'area' ? fill : undefined, lineJoin: 'round' }));
+        }
+      }
+    }
+    hLayer.batchDraw();
+    return offs.length * src.length;
+  }
+
+  /**
+   * Crea la fila (o graella) a partir de la selecció. Els nous elements queden junts amb els originals
+   * seleccionats, i tot és un sol pas d'«desfés». @returns quants elements nous ha creat (0 si no es pot)
+   */
+  function applyRow(o: RowOpts, groupAll: boolean): number {
+    const ids = selectedIds();
+    if (!ids.length || !rowOk(ids.length, o)) return 0;
+    const src = ids.map((id) => readData(recs.get(id)!));
+    const inSel = new Set(ids);
+    const members = (g: string) => order.filter((i) => recs.get(i)!.data.group === g);
+    const { copies, groupId } = buildRow(src, o, ctx.newId, {
+      groupAll,
+      isWholeGroup: (g) => members(g).every((i) => inSel.has(i)),
+    });
+    if (!copies.length) return 0;
+    ghosts.destroyChildren();
+    if (groupId) {
+      for (const id of ids) {
+        const r = recs.get(id)!;
+        r.data = { ...readData(r), group: groupId };
+        bake(r);
+      }
+    }
+    addElements(copies); // un sol desat i un sol pas d'historial
+    selectMany([...ids, ...copies.map((c) => c.id)]);
+    return copies.length;
+  }
+
   // ---------------------------------------------------------------- mode dibuix (vall, cable, zona)
   let drawing: { el: PlanElement; existing: Rec | null; pts: number[] } | null = null;
   const drawLine = new Konva.Line({
@@ -1180,6 +1241,9 @@ export function createElements(ctx: ElementsCtx, hooks: ElementsHooks) {
     updateSelected,
     deleteSelected,
     duplicateSelected,
+    previewRow,
+    applyRow,
+    ghostCount: () => ghosts.getChildren().length,
     deleteActiveVertex,
     startDraw,
     extendSelected,
